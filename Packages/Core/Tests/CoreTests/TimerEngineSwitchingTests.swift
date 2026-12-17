@@ -22,3 +22,42 @@ let switchingCases: [EngineCase] = [
   .init(name: "keep going after a switch during the break", steps: [step(0, start(A)), step(26, switchTo(B)), step(27, .keepGoing)], now: 28, phase: .working, segs: [Seg(0, 25, w, "A"), Seg(25, 27, w, "A"), Seg(27, nil, w, "B")], endsAt: nil, pomodoros: 0),
 ]
 @Test(arguments: switchingCases) func switchingAndPausing(_ c: EngineCase) { check(c) }
+
+@Suite struct PendingTargetTests {
+  private func pending(_ steps: [Step], at now: Double) -> WorkTarget? {
+    Scenario(steps: steps).snapshot(at: now).pendingTarget
+  }
+
+  @Test func switchDuringBreakOverrunOrPauseIsPending() {
+    #expect(pending([step(0, start(A)), step(27, switchTo(B))], at: 28) == B)
+    #expect(pending([step(0, start(A)), step(35, switchTo(B))], at: 36) == B)
+    #expect(pending([step(0, start(A)), step(10, .pause), step(12, switchTo(B))], at: 13) == B)
+  }
+
+  @Test func workingSwitchIsNotPending() {
+    #expect(pending([step(0, start(A)), step(10, switchTo(B))], at: 11) == nil)
+  }
+
+  @Test func startingWorkOnItClearsIt() {
+    let early = [step(0, start(A)), step(27, switchTo(B))]
+    #expect(pending(early + [step(32, .back)], at: 33) == nil)
+    #expect(pending([step(0, start(A)), step(26, switchTo(B)), step(27, .keepGoing)], at: 28) == nil)
+    #expect(pending([step(0, start(A)), step(10, .pause), step(12, switchTo(B)), step(20, .resume)], at: 21) == nil)
+  }
+
+  @Test func switchBackToCurrentTargetClearsIt() {
+    #expect(pending([step(0, start(A)), step(27, switchTo(B)), step(28, switchTo(A))], at: 29) == nil)
+  }
+
+  @Test func stopClearsIt() {
+    #expect(pending([step(0, start(A)), step(27, switchTo(B)), step(28, stopped)], at: 29) == nil)
+  }
+
+  @Test func overrunAutoEndClearsIt() {
+    let steps = [step(0, start(A)), step(40, switchTo(B))]
+    #expect(pending(steps, at: 50) == B)
+    let ended = Scenario(steps: steps).snapshot(at: 70)
+    #expect(ended.phase == .ended)
+    #expect(ended.pendingTarget == nil)
+  }
+}

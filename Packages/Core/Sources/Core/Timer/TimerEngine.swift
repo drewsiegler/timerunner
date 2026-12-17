@@ -114,6 +114,8 @@ private struct Replay {
   private mutating func autoEnd(at overrunStart: Date) {
     open = nil  // the overrun segment is removed
     breakKind = nil
+    pending = nil
+    paused = nil
     phase = .ended
     endedAt = overrunStart
   }
