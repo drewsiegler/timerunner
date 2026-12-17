@@ -43,6 +43,8 @@ private struct Replay {
   var pomodoros = 0
   var endedAt: Date?
   var lastEffectiveAt: Date?
+  /// Zone of the latest applied action. A segment opened by a time transition takes it (D2).
+  var latestZone = ""
 
   // MARK: Time
 
@@ -78,7 +80,7 @@ private struct Replay {
     let length = isLong ? settings.longBreak : settings.shortBreak
     breakEnd = end.addingTimeInterval(length)
     workEnd = nil
-    open = Open(kind: .breakTime, target: work.target, start: end, timeZoneID: work.timeZoneID)
+    open = Open(kind: .breakTime, target: work.target, start: end, timeZoneID: latestZone)
     phase = .onBreak
   }
 
@@ -86,7 +88,7 @@ private struct Replay {
     guard let current = open else { return }
     close(at: end)
     breakEnd = nil
-    open = Open(kind: .breakOverrun, target: current.target, start: end, timeZoneID: current.timeZoneID)
+    open = Open(kind: .breakOverrun, target: current.target, start: end, timeZoneID: latestZone)
     phase = .overrun
   }
 
@@ -102,29 +104,33 @@ private struct Replay {
   mutating func apply(_ action: TimerAction) {
     guard phase != .ended else { return }
     let t = action.effectiveAt
+    let zone = action.timeZoneID
+    let applied: Bool
     switch action.kind {
     case .start(let target, let targetPomodoro, let sessionPomodoro, let settings):
-      start(
-        at: t, session: action.sessionID, zone: action.timeZoneID, target: target,
+      applied = start(
+        at: t, session: action.sessionID, zone: zone, target: target,
         rhythmOn: targetPomodoro && sessionPomodoro, settings: settings)
     case .keepGoing:
-      keepGoing(at: t)
+      applied = keepGoing(at: t, zone: zone)
     case .back:
-      back(at: t)
+      applied = back(at: t, zone: zone)
     case .stop:
-      stop(at: t)
+      applied = stop(at: t)
     default:
       return  // later tasks add the other kinds
     }
-    if phase != .idle { lastEffectiveAt = t }
+    guard applied else { return }
+    lastEffectiveAt = t
+    latestZone = zone
   }
 
   /// R1.
   private mutating func start(
     at t: Date, session: UUID, zone: String, target: WorkTarget, rhythmOn: Bool,
     settings: PomodoroSettings
-  ) {
-    guard phase == .idle else { return }
+  ) -> Bool {
+    guard phase == .idle else { return false }
     sessionID = session
     self.settings = settings
     self.rhythmOn = rhythmOn
@@ -135,59 +141,60 @@ private struct Replay {
     } else {
       suspendedRemaining = settings.work
     }
+    return true
   }
 
   /// R5.
-  private mutating func back(at t: Date) {
-    guard phase == .onBreak || phase == .overrun, let current = open else { return }
+  private mutating func back(at t: Date, zone: String) -> Bool {
+    guard phase == .onBreak || phase == .overrun, let current = open else { return false }
     close(at: t)
     breakKind = nil
     breakEnd = nil
-    open = Open(kind: .work, target: current.target, start: t, timeZoneID: current.timeZoneID)
+    open = Open(kind: .work, target: current.target, start: t, timeZoneID: zone)
     phase = .working
     if rhythmOn {
       workEnd = t.addingTimeInterval(settings.work)
     } else {
       suspendedRemaining = settings.work
     }
+    return true
   }
 
   /// R6.
-  private mutating func keepGoing(at t: Date) {
+  private mutating func keepGoing(at t: Date, zone: String) -> Bool {
     switch phase {
     case .working:
-      guard rhythmOn, let end = workEnd, t < end else { return }
+      guard rhythmOn, let end = workEnd, t < end else { return false }
       workEnd = end.addingTimeInterval(settings.keepGoingExtension)
+      return true
     case .onBreak:
       guard (breakKind == .short || breakKind == .long), let end = breakEnd, t < end,
         let current = open
-      else {
-        back(at: t)
-        return
-      }
+      else { return back(at: t, zone: zone) }
       pomodoros -= 1
       breakKind = nil
       breakEnd = nil
-      open = Open(
-        kind: .work, target: current.target, start: current.start, timeZoneID: current.timeZoneID)
+      open = Open(kind: .work, target: current.target, start: current.start, timeZoneID: zone)
       phase = .working
       workEnd = t.addingTimeInterval(settings.keepGoingExtension)
+      return true
     case .overrun:
-      back(at: t)
+      return back(at: t, zone: zone)
     case .idle, .paused, .ended:
-      return
+      return false
     }
   }
 
   /// R7.
-  private mutating func stop(at t: Date) {
-    guard phase != .idle else { return }
+  private mutating func stop(at t: Date) -> Bool {
+    guard phase != .idle else { return false }
     close(at: t)
     breakKind = nil
     workEnd = nil
     breakEnd = nil
     phase = .ended
     endedAt = t
+    return true
   }
 
   // MARK: Segments

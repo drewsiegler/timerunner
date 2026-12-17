@@ -37,3 +37,52 @@ let pomodoroCases: [EngineCase] = [
   #expect(s.nextChime == Chime(kind: .breakEnd, at: scenario.t0.addingTimeInterval(30 * 60)))
   #expect(TimerEngine.snapshot(actions: [], now: scenario.t0) == .idle)
 }
+
+let ny = "America/New_York"
+
+@Test func zoneOfAnActionThatOpensASegment() {
+  let scenario = Scenario(steps: [s0, step(27, .back, zone: ny)])
+  let s = scenario.snapshot(at: 28)
+  #expect(s.segments.map(\.timeZoneID) == [la, la, ny])
+}
+
+@Test func transitionSegmentsTakeTheLatestAppliedActionsZone() {
+  // keepGoing while working opens no segment but is applied: the chime break and overrun use its zone.
+  let scenario = Scenario(steps: [s0, step(20, .keepGoing, zone: ny), step(21, .back, zone: "Asia/Tokyo")])
+  let s = scenario.snapshot(at: 40)
+  #expect(s.segments.map(\.kind) == [w, b, o])
+  #expect(s.segments.map(\.timeZoneID) == [la, ny, ny])
+  // An ignored action (back while working) doesn't change the zone.
+  let ignored = Scenario(steps: [s0, step(10, .back, zone: "Asia/Tokyo")]).snapshot(at: 27)
+  #expect(ignored.segments.map(\.timeZoneID) == [la, la])
+}
+
+@Test func recordedAtBreaksTiesBetweenActionsAtTheSameInstant() {
+  let startsAFirst = Scenario(steps: [step(0, start(A), recordedAt: 1), step(0, start(B), recordedAt: 2)])
+  let startsBFirst = Scenario(steps: [step(0, start(A), recordedAt: 2), step(0, start(B), recordedAt: 1)])
+  #expect(startsAFirst.snapshot(at: 10).target == A)
+  #expect(startsBFirst.snapshot(at: 10).target == B)
+
+  // On a chime break: keepGoing first cancels the break; back first ends it.
+  let keepFirst = Scenario(steps: [s0, step(27, .keepGoing, recordedAt: 27.1), step(27, .back, recordedAt: 27.2)])
+  let backFirst = Scenario(steps: [s0, step(27, .keepGoing, recordedAt: 27.2), step(27, .back, recordedAt: 27.1)])
+  #expect(keepFirst.segs(keepFirst.snapshot(at: 28)) == [Seg(0, 25, w, "A"), Seg(25, nil, w, "A")])
+  #expect(backFirst.segs(backFirst.snapshot(at: 28)) == [Seg(0, 25, w, "A"), Seg(25, 27, b, "A"), Seg(27, nil, w, "A")])
+}
+
+@Test func idBreaksTiesWhenTimesAreEqual() {
+  let at = iso("2026-12-16T17:00:00Z")
+  func startAction(_ n: Int, _ target: WorkTarget) -> TimerAction {
+    TimerAction(
+      id: testID(n), sessionID: Scenario.sessionID, effectiveAt: at, recordedAt: at,
+      deviceID: deviceA, timeZoneID: la,
+      kind: .start(target: target, targetPomodoro: true, sessionPomodoro: true, settings: .standard))
+  }
+  let low = startAction(1, A)
+  let high = startAction(2, B)
+  let now = at.addingTimeInterval(60)
+  let forward = TimerEngine.snapshot(actions: [low, high], now: now)
+  let reversed = TimerEngine.snapshot(actions: [high, low], now: now)
+  #expect(forward == reversed)
+  #expect(forward.target == A)  // the lower id is applied first
+}
