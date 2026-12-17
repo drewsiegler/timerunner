@@ -48,4 +48,17 @@ import Core
     #expect(StableID.derive(from: base, purpose: .segment, index: 0) != base)
     #expect(Array(a.uuidString)[14] == "8")  // version nibble 8 marks derived IDs
   }
+
+  @Test func derivedIDsMatchGoldenValues() throws {
+    let base = try #require(UUID(uuidString: "E621E1F8-C36C-495A-93FC-0C247A3E6E5F"))
+    #expect(
+      StableID.derive(from: base, purpose: .segment, index: 1_797_440_400_000).uuidString
+        == "E621E1F8-C36C-895A-93FD-0D8605F584DE")
+    #expect(
+      StableID.derive(from: base, purpose: .segment, index: (1 << 48) - 2).uuidString
+        == "E621E1F8-C36C-895A-93FD-F3DB85C191A0")
+    #expect(
+      StableID.derive(from: base, purpose: .syntheticAction, index: 1).uuidString
+        == "E621E1F8-C36C-895A-93FE-0C247A3E6E5D")
+  }
 }
