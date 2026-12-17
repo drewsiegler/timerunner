@@ -23,6 +23,19 @@ public enum TimerEngine {
 
 /// The state of one replay. One method per action kind, and one for the passage of time.
 private struct Replay {
+  struct PendingTarget: Equatable {
+    var target: WorkTarget
+    var targetPomodoro: Bool
+  }
+
+  /// What a pause keeps: where it came from, and the break time left if it came from a break.
+  struct Paused {
+    var from: Phase
+    var target: WorkTarget
+    var start: Date
+    var breakRemaining: TimeInterval?
+  }
+
   struct Open {
     var kind: Stretch.Kind
     var target: WorkTarget
@@ -32,7 +45,13 @@ private struct Replay {
 
   var sessionID: UUID?
   var settings = PomodoroSettings.standard
-  var rhythmOn = false
+  /// Whether the session uses Pomodoro, and whether the current target's job does. The rhythm runs only if both.
+  var sessionPomodoro = false
+  var targetPomodoro = false
+  var rhythmOn: Bool { sessionPomodoro && targetPomodoro }
+  /// A switch made during a break, an overrun or a pause. It applies when work next starts.
+  var pending: PendingTarget?
+  var paused: Paused?
   var phase = Phase.idle
   var open: Open?
   var closed: [Segment] = []
@@ -110,13 +129,22 @@ private struct Replay {
     case .start(let target, let targetPomodoro, let sessionPomodoro, let settings):
       applied = start(
         at: t, session: action.sessionID, zone: zone, target: target,
-        rhythmOn: targetPomodoro && sessionPomodoro, settings: settings)
+        sessionRhythm: sessionPomodoro, targetRhythm: targetPomodoro, settings: settings)
     case .keepGoing:
       applied = keepGoing(at: t, zone: zone)
     case .back:
       applied = back(at: t, zone: zone)
     case .stop:
       applied = stop(at: t)
+    case .switchTarget(let target, let targetPomodoro):
+      applied = switchTarget(
+        at: t, zone: zone, to: PendingTarget(target: target, targetPomodoro: targetPomodoro))
+    case .takeBreak:
+      applied = takeBreak(at: t, zone: zone)
+    case .pause:
+      applied = pause(at: t)
+    case .resume:
+      applied = resume(at: t, zone: zone)
     default:
       return  // later tasks add the other kinds
     }
@@ -127,13 +155,14 @@ private struct Replay {
 
   /// R1.
   private mutating func start(
-    at t: Date, session: UUID, zone: String, target: WorkTarget, rhythmOn: Bool,
-    settings: PomodoroSettings
+    at t: Date, session: UUID, zone: String, target: WorkTarget, sessionRhythm: Bool,
+    targetRhythm: Bool, settings: PomodoroSettings
   ) -> Bool {
     guard phase == .idle else { return false }
     sessionID = session
     self.settings = settings
-    self.rhythmOn = rhythmOn
+    sessionPomodoro = sessionRhythm
+    targetPomodoro = targetRhythm
     open = Open(kind: .work, target: target, start: t, timeZoneID: zone)
     phase = .working
     if rhythmOn {
@@ -148,16 +177,29 @@ private struct Replay {
   private mutating func back(at t: Date, zone: String) -> Bool {
     guard phase == .onBreak || phase == .overrun, let current = open else { return false }
     close(at: t)
+    startFreshWork(at: t, zone: zone, after: current.target)
+    return true
+  }
+
+  /// R10: work after a break or an overrun, on the pending target if there is one, with a fresh interval.
+  private mutating func startFreshWork(at t: Date, zone: String, after breakTarget: WorkTarget) {
     breakKind = nil
     breakEnd = nil
-    open = Open(kind: .work, target: current.target, start: t, timeZoneID: zone)
+    var target = breakTarget
+    if let next = pending {
+      target = next.target
+      targetPomodoro = next.targetPomodoro
+      pending = nil
+    }
+    open = Open(kind: .work, target: target, start: t, timeZoneID: zone)
     phase = .working
     if rhythmOn {
       workEnd = t.addingTimeInterval(settings.work)
+      suspendedRemaining = nil
     } else {
+      workEnd = nil
       suspendedRemaining = settings.work
     }
-    return true
   }
 
   /// R6.
@@ -177,6 +219,10 @@ private struct Replay {
       open = Open(kind: .work, target: current.target, start: current.start, timeZoneID: zone)
       phase = .working
       workEnd = t.addingTimeInterval(settings.keepGoingExtension)
+      if let next = pending {
+        pending = nil
+        switchWork(at: t, zone: zone, to: next)  // R10: a pending target takes over as a switch
+      }
       return true
     case .overrun:
       return back(at: t, zone: zone)
@@ -192,8 +238,103 @@ private struct Replay {
     breakKind = nil
     workEnd = nil
     breakEnd = nil
+    paused = nil
+    pending = nil
     phase = .ended
     endedAt = t
+    return true
+  }
+
+  /// R8 and R9.
+  private mutating func switchTarget(at t: Date, zone: String, to next: PendingTarget) -> Bool {
+    switch phase {
+    case .working:
+      guard next.target != open?.target else { return false }
+      switchWork(at: t, zone: zone, to: next)
+      return true
+    case .onBreak, .overrun, .paused:
+      let current = open?.target ?? paused?.target
+      let new: PendingTarget? = next.target == current ? nil : next
+      guard new != pending else { return false }
+      pending = new
+      return true
+    case .idle, .ended:
+      return false
+    }
+  }
+
+  /// Closes work at `t` and opens work for `next`, suspending or resuming the rhythm as the target's job needs.
+  private mutating func switchWork(at t: Date, zone: String, to next: PendingTarget) {
+    guard next.target != open?.target else { return }
+    let wasOn = workEnd != nil
+    close(at: t)
+    targetPomodoro = next.targetPomodoro
+    open = Open(kind: .work, target: next.target, start: t, timeZoneID: zone)
+    if wasOn, !rhythmOn, let end = workEnd {
+      suspendedRemaining = end.timeIntervalSince(t)
+      workEnd = nil
+    } else if !wasOn, rhythmOn {
+      workEnd = t.addingTimeInterval(suspendedRemaining ?? settings.work)
+      suspendedRemaining = nil
+    }
+  }
+
+  /// R11.
+  private mutating func takeBreak(at t: Date, zone: String) -> Bool {
+    guard phase == .working, let current = open else { return false }
+    close(at: t)
+    workEnd = nil
+    suspendedRemaining = nil
+    breakKind = .manual
+    breakEnd = t.addingTimeInterval(settings.shortBreak)
+    open = Open(kind: .breakTime, target: current.target, start: t, timeZoneID: zone)
+    phase = .onBreak
+    return true
+  }
+
+  /// R12.
+  private mutating func pause(at t: Date) -> Bool {
+    guard phase == .working || phase == .onBreak || phase == .overrun, let current = open
+    else { return false }
+    var remaining: TimeInterval?
+    if phase == .working, let end = workEnd {
+      suspendedRemaining = end.timeIntervalSince(t)
+      workEnd = nil
+    } else if phase == .onBreak, let end = breakEnd {
+      remaining = end.timeIntervalSince(t)
+      breakEnd = nil
+    }
+    paused = Paused(from: phase, target: current.target, start: t, breakRemaining: remaining)
+    close(at: t)
+    phase = .paused
+    return true
+  }
+
+  /// R13.
+  private mutating func resume(at t: Date, zone: String) -> Bool {
+    guard phase == .paused, let held = paused else { return false }
+    paused = nil
+    switch held.from {
+    case .working:
+      var target = held.target
+      if let next = pending {
+        target = next.target
+        targetPomodoro = next.targetPomodoro
+        pending = nil
+      }
+      open = Open(kind: .work, target: target, start: t, timeZoneID: zone)
+      if rhythmOn {
+        workEnd = t.addingTimeInterval(suspendedRemaining ?? settings.work)
+        suspendedRemaining = nil
+      }
+      phase = .working
+    case .onBreak:
+      open = Open(kind: .breakTime, target: held.target, start: t, timeZoneID: zone)
+      breakEnd = t.addingTimeInterval(held.breakRemaining ?? settings.shortBreak)
+      phase = .onBreak
+    default:
+      startFreshWork(at: t, zone: zone, after: held.target)
+    }
     return true
   }
 
@@ -230,10 +371,10 @@ private struct Replay {
     default: chime = nil
     }
     return TimerSnapshot(
-      sessionID: sessionID, phase: phase, target: open?.target,
-      pendingTarget: nil,
-      breakKind: (phase == .onBreak || phase == .overrun) ? breakKind : nil,
-      phaseStartedAt: open?.start, phaseEndsAt: planned, breakDue: nil,
+      sessionID: sessionID, phase: phase, target: open?.target ?? paused?.target,
+      pendingTarget: pending?.target,
+      breakKind: breakKind,
+      phaseStartedAt: open?.start ?? paused?.start, phaseEndsAt: planned, breakDue: nil,
       pomodorosCompleted: pomodoros, segments: segments,
       settledThrough: segments.filter(\.isSettled).compactMap(\.end).max(),
       pendingWalkAway: nil, walkAwayOpen: false, endedAt: endedAt, nextChime: chime,
