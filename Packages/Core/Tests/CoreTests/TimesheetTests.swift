@@ -208,6 +208,78 @@ import Core
     #expect(undo.changes.count == 3)
   }
 
+  @Test func subTaskOnlyMoveKeepsTheStoredRate() throws {
+    // Re-pricing at 11:45 would give A's 50 and paid; the stored 40 / unpaid must stay.
+    let old = stretch(testID(30), A, .work, from: "2026-12-16T19:45:00Z", to: "2026-12-16T20:15:00Z", rate: 40, paid: false)
+    let target = WorkTarget(jobID: jobA, subTaskID: testID(0x51))
+    let cs = try Timesheet.apply(.move(id: old.id, to: target), to: day + [old], context: ctx)
+    let moved = try #require(cs.changes.first?.after)
+    #expect(moved.target == target && moved.hourlyRate == 40 && !moved.paid && moved.edited)
+    // A project change does re-price.
+    let cs2 = try Timesheet.apply(.move(id: old.id, to: AX), to: day + [old], context: ctx)
+    #expect(cs2.changes.first?.after.hourlyRate == 50 && cs2.changes.first?.after.paid == true)
+  }
+
+  @Test func editsThatChangeNothingReturnNoChanges() throws {
+    let same = try Timesheet.apply(.move(id: s1.id, to: A), to: day, context: ctx)
+    #expect(same.changes.isEmpty && same.notices.isEmpty)
+    // A past break stored unpaid must not flip when the job's breaks switch is now on.
+    let unpaidBreak = stretch(testID(31), A, .breakTime, from: "2026-12-16T20:00:00Z", to: "2026-12-16T20:10:00Z", rate: 50, paid: false)
+    let kind = try Timesheet.apply(.setKind(id: unpaidBreak.id, kind: .breakTime), to: day + [unpaidBreak], context: ctx)
+    #expect(kind.changes.isEmpty && kind.notices.isEmpty)
+  }
+
+  func liveOverlaps(_ list: [Stretch]) -> Bool {
+    let live = list.filter { !$0.meta.isDeleted }.sorted { $0.start < $1.start }
+    return zip(live, live.dropFirst()).contains { $0.end > $1.start }
+  }
+
+  func applying(_ cs: ChangeSet, to list: [Stretch]) -> [Stretch] {
+    var byID = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
+    for c in cs.changes { byID[c.after.id] = c.after }
+    return Array(byID.values)
+  }
+
+  @Test func undoClearsWhatWasAddedSince() throws {
+    let shrink = try Timesheet.apply(.setTimes(id: s2.id, start: s2.start, end: at("10:30")), to: day, context: ctx)
+    var list = applying(shrink, to: day)
+    let add = try Timesheet.apply(
+      .add(target: A, kind: .work, start: at("10:30"), end: at("10:50"), timeZoneID: la), to: list,
+      context: context(lockedFrom: nil))
+    list = applying(add, to: list)
+    let manualID = try #require(add.changes.first?.after.id)
+    let undo = Timesheet.undo(shrink, current: list, context: context())
+    let result = applying(undo, to: list)
+    let restored = try #require(result.first { $0.id == s2.id })
+    #expect(restored.hasSameContent(as: s2))
+    #expect(result.first { $0.id == manualID }?.meta.deletedAt == now)
+    #expect(undo.notices.map(\.kind) == [.removed])
+    #expect(!liveOverlaps(result))
+  }
+
+  @Test func undoOfARemovalBringsBothBackWithoutOverlap() throws {
+    let cover = try Timesheet.apply(.setTimes(id: s1.id, start: s1.start, end: at("11:00")), to: day, context: ctx)
+    let list = applying(cover, to: day)
+    let undo = Timesheet.undo(cover, current: list, context: context())
+    let result = applying(undo, to: list)
+    #expect(result.first { $0.id == s1.id }?.hasSameContent(as: s1) == true)
+    #expect(result.first { $0.id == s2.id }?.hasSameContent(as: s2) == true)
+    #expect(!liveOverlaps(result))
+    #expect(undo.notices.isEmpty)
+  }
+
+  @Test func undoTrimsALaterEditThatNowOverlaps() throws {
+    // Cover s2 with s1, then add a stretch where s2 was; undoing the cover restores s2 and splits/trims the new one.
+    let cover = try Timesheet.apply(.setTimes(id: s1.id, start: s1.start, end: at("11:00")), to: day, context: ctx)
+    var list = applying(cover, to: day)
+    let add = try Timesheet.apply(
+      .add(target: B, kind: .work, start: at("10:30"), end: at("11:00"), timeZoneID: la), to: list, context: context())
+    list = applying(add, to: list)
+    let undo = Timesheet.undo(cover, current: list, context: context())
+    let result = applying(undo, to: list)
+    #expect(!liveOverlaps(result))
+  }
+
   @Test func fieldValuesAreCanonical() {
     let s = s1
     #expect(s.value(of: .start) == "2026-12-16T17:00:00.000Z")

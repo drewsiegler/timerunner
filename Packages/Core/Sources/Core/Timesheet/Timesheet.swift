@@ -82,25 +82,20 @@ public enum Timesheet {
     var session = EditSession(stretches: stretches, context: context)
     let changeSetID = context.makeID()
     let primary = try session.run(edit)
-    return session.finish(id: changeSetID, primary: primary)
+    return session.finish(id: changeSetID, leading: [primary])
   }
 
-  /// A change set that puts every stretch in `changeSet` back to its earlier content, and
-  /// tombstones the ones it created. Stretches no longer in `current` are skipped.
+  /// A change set that puts every stretch in `changeSet` back to its earlier content and
+  /// tombstones the ones it created. Restored ranges clear their live neighbors the same way
+  /// other edits do (trim, split or remove, with notices), so undo never leaves an overlap.
+  /// Entries already identical to their target content are skipped.
   public static func undo(
     _ changeSet: ChangeSet, current: [Stretch], context: EditContext
   ) -> ChangeSet {
-    let byID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    var changes: [StretchChange] = []
-    for change in changeSet.changes {
-      guard let now = byID[change.after.id] else { continue }
-      var restored = change.before ?? now
-      if change.before == nil { restored.meta.deletedAt = context.now }
-      restored.meta.touch(at: context.now, by: context.device)
-      if restored.hasSameContent(as: now) { continue }
-      changes.append(StretchChange(before: now, after: restored))
-    }
-    return ChangeSet(id: context.makeID(), changes: changes, notices: [])
+    var session = EditSession(stretches: current, context: context)
+    let changeSetID = context.makeID()
+    session.restore(changeSet)
+    return session.finish(id: changeSetID, leading: session.restoredOrder)
   }
 }
 
@@ -111,6 +106,7 @@ private struct EditSession {
   let original: [UUID: Stretch]
   var touched: Set<UUID> = []
   var notices: [TrimNotice] = []
+  var restoredOrder: [UUID] = []
 
   init(stretches: [Stretch], context: EditContext) {
     self.context = context
@@ -160,10 +156,13 @@ private struct EditSession {
     case .move(let id, let target):
       var stretch = try live(id)
       guard target != stretch.target else { return id }
+      let repriced = target.jobID != stretch.target.jobID || target.projectID != stretch.target.projectID
       stretch.target = target
-      let price = price(kind: stretch.kind, target: target, start: stretch.start)
-      stretch.hourlyRate = price.hourlyRate
-      stretch.paid = price.paid
+      if repriced {
+        let price = price(kind: stretch.kind, target: target, start: stretch.start)
+        stretch.hourlyRate = price.hourlyRate
+        stretch.paid = price.paid
+      }
       stretch.edited = true
       save(stretch)
       return id
@@ -171,6 +170,7 @@ private struct EditSession {
     case .setKind(let id, let kind):
       guard kind == .work || kind == .breakTime else { throw TimesheetError.invalidKind }
       var stretch = try live(id)
+      guard kind != stretch.kind else { return id }
       stretch.kind = kind
       let hasRate = stretch.hourlyRate != nil
       stretch.paid = kind == .work ? hasRate : hasRate && breaksPaid(stretch.target)
@@ -209,12 +209,36 @@ private struct EditSession {
     }
   }
 
-  /// The edited stretch first, then the others by start.
-  func finish(id: UUID, primary: UUID) -> ChangeSet {
-    let others = touched.subtracting([primary]).compactMap { working[$0] }
+  /// Puts back each changed stretch's earlier content and tombstones the ones the change set
+  /// created, then clears neighbors around every restored live range.
+  mutating func restore(_ changeSet: ChangeSet) {
+    var restoredLive: [Stretch] = []
+    for change in changeSet.changes {
+      let id = change.after.id
+      var target: Stretch
+      if let before = change.before {
+        target = before
+      } else if let now = working[id] {
+        target = now
+        target.meta.deletedAt = context.now
+      } else {
+        continue
+      }
+      if let now = working[id], target.hasSameContent(as: now) { continue }
+      target.meta.touch(at: context.now, by: context.device)
+      save(target)
+      restoredOrder.append(id)
+      if !target.meta.isDeleted { restoredLive.append(target) }
+    }
+    for stretch in restoredLive { clearNeighbors(of: stretch) }
+  }
+
+  /// The leading stretches first (if changed), then the others by start.
+  func finish(id: UUID, leading: [UUID]) -> ChangeSet {
+    let first = leading.filter { touched.contains($0) }.compactMap { working[$0] }
+    let others = touched.subtracting(leading).compactMap { working[$0] }
       .sorted { ($0.start, $0.id.uuidString) < ($1.start, $1.id.uuidString) }
-    let ordered = (working[primary].map { [$0] } ?? []) + others
-    let changes = ordered.map { StretchChange(before: original[$0.id], after: $0) }
+    let changes = (first + others).map { StretchChange(before: original[$0.id], after: $0) }
     return ChangeSet(id: id, changes: changes, notices: notices)
   }
 
