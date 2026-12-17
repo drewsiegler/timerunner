@@ -43,6 +43,8 @@ private struct Replay {
     var timeZoneID: String
     /// Mac idle time waiting for the user's answer (D8). Only work segments are ever pending.
     var walkAwayPending = false
+    /// Set by a `flagNeedsReview` action while the segment is open (R24). The closed segment keeps it.
+    var needsReview = false
   }
 
   var sessionID: UUID?
@@ -141,8 +143,8 @@ private struct Replay {
       applied = keepGoing(at: t, zone: zone)
     case .back:
       applied = back(at: t, zone: zone)
-    case .stop:
-      applied = stop(at: t)
+    case .stop(let reason):
+      applied = stop(at: t, reason: reason)
     case .switchTarget(let target, let targetPomodoro):
       applied = switchTarget(
         at: t, zone: zone, to: PendingTarget(target: target, targetPomodoro: targetPomodoro))
@@ -162,8 +164,10 @@ private struct Replay {
       applied = markReturned(at: t, zone: zone)
     case .resolveWalkAway(let choice):
       applied = resolveWalkAway(choice)
-    default:
-      return  // later tasks add the other kinds
+    case .flagNeedsReview:
+      // An annotation, not a change to the timer: it sets neither the zone nor the effective time.
+      flagNeedsReview()
+      return
     }
     guard applied else { return }
     lastEffectiveAt = t
@@ -248,10 +252,11 @@ private struct Replay {
     }
   }
 
-  /// R7.
-  private mutating func stop(at t: Date) -> Bool {
+  /// R7, and R23 when a sync conflict cut the session short.
+  private mutating func stop(at t: Date, reason: TimerAction.StopReason) -> Bool {
     guard phase != .idle else { return false }
     close(at: t)
+    if reason == .superseded { flagSegmentEnding(at: t) }  // R23
     breakKind = nil
     breakDue = nil
     workEnd = nil
@@ -262,6 +267,21 @@ private struct Replay {
     endedAt = t
     flagUnansweredRanges()  // R22
     return true
+  }
+
+  /// R23: the segment a superseded stop just closed needs review. If it had no length and was dropped,
+  /// the latest segment that ends exactly at `t` stands in for it.
+  private mutating func flagSegmentEnding(at t: Date) {
+    guard let last = closed.indices.last, closed[last].end?.millis == t.millis else { return }
+    closed[last].needsReview = true
+  }
+
+  /// R24: flags the segment that contains the action's time, or starts at it. The replay has just advanced
+  /// to that time, so it is the open segment, and it keeps the flag when it closes. Nothing is split.
+  /// A resolution flags a session at its start, which is always work. A flag on a break that Keep going
+  /// (R6) or typing at the chime (R17) takes back later goes with the break.
+  private mutating func flagNeedsReview() {
+    open?.needsReview = true
   }
 
   /// R8 and R9.
@@ -482,7 +502,7 @@ private struct Replay {
       id: StableID.derive(from: session, purpose: .segment, index: s.start.millis),
       sessionID: session,
       target: s.target, kind: s.kind, start: s.start, end: end, timeZoneID: s.timeZoneID,
-      isSettled: false, needsReview: false, walkAwayPending: s.walkAwayPending)
+      isSettled: false, needsReview: s.needsReview, walkAwayPending: s.walkAwayPending)
   }
 
   // MARK: Result
