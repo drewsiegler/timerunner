@@ -124,8 +124,8 @@ private struct EditSession {
       var stretch = try live(id)
       try validateRange(start, end)
       // Moving the start prices it like a new stretch at the new start. An end-only edit
-      // keeps the stored rate. Midnight pieces copy whichever price results.
-      if start != stretch.start {
+      // keeps the stored rate, and so does a rate set by hand. Midnight pieces copy whichever price results.
+      if start != stretch.start && !stretch.rateSetByHand {
         let price = price(kind: stretch.kind, target: stretch.target, start: start)
         stretch.hourlyRate = price.hourlyRate
         stretch.paid = price.paid
@@ -155,6 +155,7 @@ private struct EditSession {
       var second = try live(secondID)
       try checkMergeable(first, second)
       first.end = second.end
+      first.rateSetByHand = first.rateSetByHand || second.rateSetByHand
       first.edited = true
       second.edited = true
       second.meta.deletedAt = context.now
@@ -171,6 +172,7 @@ private struct EditSession {
         let price = price(kind: stretch.kind, target: target, start: stretch.start)
         stretch.hourlyRate = price.hourlyRate
         stretch.paid = price.paid
+        stretch.rateSetByHand = false
       }
       stretch.edited = true
       save(stretch)
@@ -201,8 +203,9 @@ private struct EditSession {
     case .setRate(let id, let hourlyRate):
       var stretch = try live(id)
       try validateRange(stretch.start, stretch.end)
-      guard hourlyRate != stretch.hourlyRate else { return id }
+      guard hourlyRate != stretch.hourlyRate || !stretch.rateSetByHand else { return id }
       stretch.hourlyRate = hourlyRate
+      stretch.rateSetByHand = true
       stretch.paid = isPaid(kind: stretch.kind, hasRate: hourlyRate != nil, target: stretch.target)
       stretch.edited = true
       save(stretch)

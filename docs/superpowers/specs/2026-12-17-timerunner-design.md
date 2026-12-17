@@ -137,7 +137,7 @@ Items marked **(Drew)** were decided by Drew in conversation. Items marked **(ca
 
 ### 5.4 Pay rules (Drew: rates per job, and rates never rewrite the past)
 - Each stretch uses the rate in effect when it starts: the project's override if there is one, otherwise the job's rate.
-- **Rates have a history.** Changing a rate asks "starting when?" (default: now). Past stretches never change, and stretches added or moved later get the rate that applied on their date. **(call: this is how "never rewrite the past" works for backdated edits)** Editing a stretch's start time re-prices it at its new start; changing only its end keeps its rate. **(Drew, 2026-12-17)**
+- **Rates have a history.** Changing a rate asks "starting when?" (default: now). Past stretches never change, and stretches added or moved later get the rate that applied on their date. **(call: this is how "never rewrite the past" works for backdated edits)** Editing a stretch's start time re-prices it at its new start; changing only its end keeps its rate. A rate set by hand stays through any change to the stretch's times. **(Drew, 2026-12-17)**
 - Break stretches are paid only if the job pays for breaks, and only up to the scheduled break length.
 - Amount = rate × exact duration. **No rounding in the app (Drew).** Amounts are shown to the cent.
 

@@ -21,6 +21,8 @@ public struct Stretch: Identifiable, Hashable, Sendable, Codable {
   public var timeZoneID: String
   public var paid: Bool
   public var hourlyRate: Decimal?
+  /// True when the user typed this rate. A hand-set rate stays through time edits.
+  public var rateSetByHand: Bool
   public var source: Source
   public var edited: Bool
   public var needsReview: Bool
@@ -29,7 +31,7 @@ public struct Stretch: Identifiable, Hashable, Sendable, Codable {
   public init(
     id: UUID, sessionID: UUID?, target: WorkTarget, kind: Kind, start: Date, end: Date,
     timeZoneID: String, paid: Bool, hourlyRate: Decimal?, source: Source, edited: Bool,
-    needsReview: Bool, meta: RecordMeta
+    needsReview: Bool, meta: RecordMeta, rateSetByHand: Bool = false
   ) {
     self.id = id
     self.sessionID = sessionID
@@ -40,6 +42,7 @@ public struct Stretch: Identifiable, Hashable, Sendable, Codable {
     self.timeZoneID = timeZoneID
     self.paid = paid
     self.hourlyRate = hourlyRate
+    self.rateSetByHand = rateSetByHand
     self.source = source
     self.edited = edited
     self.needsReview = needsReview
@@ -58,8 +61,8 @@ public struct Stretch: Identifiable, Hashable, Sendable, Codable {
   public var localDate: LocalDate { LocalTime.date(of: start, in: timeZoneID) }
 
   private enum CodingKeys: String, CodingKey {
-    case id, sessionID, target, kind, start, end, timeZoneID, paid, hourlyRate, source, edited,
-      needsReview, meta
+    case id, sessionID, target, kind, start, end, timeZoneID, paid, hourlyRate, rateSetByHand, source,
+      edited, needsReview, meta
   }
 
   public init(from decoder: Decoder) throws {
@@ -73,6 +76,7 @@ public struct Stretch: Identifiable, Hashable, Sendable, Codable {
     timeZoneID = try c.decode(String.self, forKey: .timeZoneID)
     paid = try c.decode(Bool.self, forKey: .paid)
     hourlyRate = try decodeRate(c, forKey: .hourlyRate)
+    rateSetByHand = try c.decodeIfPresent(Bool.self, forKey: .rateSetByHand) ?? false
     source = try c.decode(Source.self, forKey: .source)
     edited = try c.decode(Bool.self, forKey: .edited)
     needsReview = try c.decode(Bool.self, forKey: .needsReview)
@@ -90,6 +94,7 @@ public struct Stretch: Identifiable, Hashable, Sendable, Codable {
     try c.encode(timeZoneID, forKey: .timeZoneID)
     try c.encode(paid, forKey: .paid)
     try c.encodeIfPresent(hourlyRate?.description, forKey: .hourlyRate)
+    try c.encode(rateSetByHand, forKey: .rateSetByHand)
     try c.encode(source, forKey: .source)
     try c.encode(edited, forKey: .edited)
     try c.encode(needsReview, forKey: .needsReview)

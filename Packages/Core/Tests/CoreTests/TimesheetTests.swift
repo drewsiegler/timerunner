@@ -322,8 +322,81 @@ import Core
   }
 
   @Test func settingTheSameRateChangesNothing() throws {
-    let cs = try Timesheet.apply(.setRate(id: s1.id, hourlyRate: 40), to: day, context: ctx)
+    var byHand = s1; byHand.rateSetByHand = true
+    let cs = try Timesheet.apply(.setRate(id: s1.id, hourlyRate: 40), to: [byHand, s2, s3], context: ctx)
     #expect(cs.changes.isEmpty && cs.notices.isEmpty)
+  }
+
+  /// Applies a change set's results onto a list.
+  func handSet(_ list: [Stretch], id: UUID, rate: Decimal?) throws -> [Stretch] {
+    let cs = try Timesheet.apply(.setRate(id: id, hourlyRate: rate), to: list, context: context())
+    return applying(cs, to: list)
+  }
+
+  @Test func startEditKeepsAHandSetRate() throws {
+    let list = try handSet(day, id: s1.id, rate: 65)
+    let cs = try Timesheet.apply(.setTimes(id: s1.id, start: at("10:30"), end: at("10:45")), to: list, context: ctx)
+    let moved = try #require(cs.changes.first?.after)
+    #expect(moved.hourlyRate == 65 && moved.paid && moved.rateSetByHand)
+    let none = try handSet(day, id: s1.id, rate: nil)
+    let cs2 = try Timesheet.apply(.setTimes(id: s1.id, start: at("10:30"), end: at("10:45")), to: none, context: ctx)
+    #expect(cs2.changes.first?.after.hourlyRate == nil && cs2.changes.first?.after.paid == false)
+    #expect(cs2.changes.first?.after.rateSetByHand == true)
+  }
+
+  @Test func setRateMarksTheRateAsSetByHand() throws {
+    let cs = try Timesheet.apply(.setRate(id: s1.id, hourlyRate: 65), to: day, context: ctx)
+    #expect(cs.changes.first?.after.rateSetByHand == true)
+    let list = applying(cs, to: day)
+    let again = try Timesheet.apply(.setRate(id: s1.id, hourlyRate: 65), to: list, context: context())
+    #expect(again.changes.isEmpty)
+    let same = try Timesheet.apply(.setRate(id: s1.id, hourlyRate: 40), to: day, context: context())
+    #expect(same.changes.count == 1)
+    #expect(same.changes[0].diffs.contains { $0.field == .rateSetByHand && $0.old == "false" && $0.new == "true" })
+    #expect(same.changes[0].after.edited)
+  }
+
+  @Test func moveToAnotherJobClearsAHandSetRate() throws {
+    let list = try handSet(day, id: s2.id, rate: 99)
+    let job = try Timesheet.apply(.move(id: s2.id, to: A), to: list, context: context())
+    let moved = try #require(job.changes.first?.after)
+    #expect(moved.hourlyRate == 40 && !moved.rateSetByHand)
+    let sub = WorkTarget(jobID: jobB, subTaskID: testID(0x51))
+    let subMove = try Timesheet.apply(.move(id: s2.id, to: sub), to: list, context: context())
+    let kept = try #require(subMove.changes.first?.after)
+    #expect(kept.hourlyRate == 99 && kept.rateSetByHand && kept.paid)
+  }
+
+  @Test func piecesAndMergesKeepAHandSetRate() throws {
+    let list = try handSet(day, id: s1.id, rate: 65)
+    let split = try Timesheet.apply(.split(id: s1.id, at: at("09:30")), to: list, context: context())
+    #expect(split.changes.count == 2 && split.changes.allSatisfy { $0.after.rateSetByHand && $0.after.hourlyRate == 65 })
+
+    let mid = try Timesheet.apply(.setTimes(id: s1.id, start: at("10:30"), end: iso("2026-12-17T08:30:00Z")), to: list, context: context())
+    let pieces = mid.changes.filter { $0.after.id == s1.id || $0.after.id == testID(102) }
+    #expect(pieces.count == 2 && pieces.allSatisfy { $0.after.rateSetByHand && $0.after.hourlyRate == 65 })
+
+    var book = s1; book.id = testID(50); book.start = s1.end; book.end = at("10:30"); book.hourlyRate = 65
+    let merged = try Timesheet.apply(.merge(first: s1.id, second: book.id), to: [try #require(list.first { $0.id == s1.id }), book], context: context())
+    #expect(merged.changes.first?.after.rateSetByHand == true)
+    let flipped = try Timesheet.apply(.merge(first: book.id, second: s1.id), to: [book, try #require(list.first { $0.id == s1.id })].map { var x = $0; if x.id == book.id { x.start = at("08:30"); x.end = at("09:00") }; return x }, context: context())
+    #expect(flipped.changes.first?.after.rateSetByHand == true)
+  }
+
+  @Test func undoOfSetRateRestoresRateBookPricing() throws {
+    let cs = try Timesheet.apply(.setRate(id: s1.id, hourlyRate: 65), to: day, context: ctx)
+    let list = applying(cs, to: day)
+    let undo = Timesheet.undo(cs, current: list, context: context())
+    let back = try #require(undo.changes.first?.after)
+    #expect(back.hourlyRate == 40 && !back.rateSetByHand)
+  }
+
+  @Test func rateSetByHandIsAField() {
+    let fields = Stretch.Field.allCases
+    #expect(fields.firstIndex(of: .rateSetByHand) == fields.firstIndex(of: .hourlyRate).map { $0 + 1 })
+    var t = s1; t.rateSetByHand = true
+    #expect(!s1.hasSameContent(as: t))
+    #expect(t.value(of: .rateSetByHand) == "true" && s1.value(of: .rateSetByHand) == "false")
   }
 
   @Test func fieldValuesAreCanonical() {

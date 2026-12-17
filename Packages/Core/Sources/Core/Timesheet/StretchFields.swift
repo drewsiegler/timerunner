@@ -6,7 +6,7 @@ extension Stretch {
   /// The fields sync merges one at a time. `meta.createdAt`, `modifiedAt` and `modifiedBy` are
   /// bookkeeping, not content, so they are not here; `deletedAt` is, because deletion is a field.
   public enum Field: String, CaseIterable, Hashable, Sendable, Codable {
-    case start, end, jobID, projectID, subTaskID, kind, paid, hourlyRate, timeZoneID, source,
+    case start, end, jobID, projectID, subTaskID, kind, paid, hourlyRate, rateSetByHand, timeZoneID, source,
       sessionID, edited, needsReview, deletedAt
   }
 
@@ -22,6 +22,7 @@ extension Stretch {
     case .kind: return kind.rawValue
     case .paid: return paid ? "true" : "false"
     case .hourlyRate: return hourlyRate?.description
+    case .rateSetByHand: return rateSetByHand ? "true" : "false"
     case .timeZoneID: return timeZoneID
     case .source: return source.rawValue
     case .sessionID: return sessionID?.uuidString
