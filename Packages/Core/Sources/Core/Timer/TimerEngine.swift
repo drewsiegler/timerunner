@@ -17,7 +17,7 @@ public enum TimerEngine {
       replay.apply(action)
     }
     replay.advance(to: now)
-    return replay.snapshot()
+    return replay.snapshot(now: now)
   }
 }
 
@@ -361,10 +361,62 @@ private struct Replay {
 
   // MARK: Result
 
-  func snapshot() -> TimerSnapshot {
+  /// R14 and R15: cuts every segment at local midnight in its own zone, then settles the pieces.
+  private func pieces(now: Date) -> [Segment] {
+    var result: [Segment] = []
+    for segment in closed { result += split(segment, until: segment.end ?? now, last: false) }
+    if let current = open {
+      let whole = segment(current, end: nil)
+      result += split(whole, until: now, last: true)
+    }
+    return result
+  }
+
+  /// `last` marks the open segment, whose final piece stays open.
+  private func split(_ whole: Segment, until end: Date, last isOpen: Bool) -> [Segment] {
+    let cal = LocalTime.calendar(whole.timeZoneID)
+    let interval = DateInterval(start: whole.start, end: max(end, whole.start))
+    var spans = LocalTime.splitAtDayBoundaries(interval, in: whole.timeZoneID)
+    // An open segment sitting exactly on midnight has already entered the new day.
+    if isOpen, let tail = spans.last, tail.end > tail.start,
+      cal.dateInterval(of: .day, for: tail.start)?.end == tail.end
+    {
+      spans.append(DateInterval(start: tail.end, end: tail.end))
+    }
+    // R15: pieces of an open, non-pending work segment settle once a later piece exists.
+    let settlesEarly = isOpen && whole.kind == .work && !whole.walkAwayPending
+    return spans.enumerated().map { index, span in
+      var piece = whole
+      let isLast = index == spans.count - 1
+      piece.start = span.start
+      piece.end = isOpen && isLast ? nil : span.end
+      piece.id = StableID.derive(from: whole.sessionID, purpose: .segment, index: span.start.millis)
+      piece.isSettled = piece.end != nil && (whole.isSettled || settlesEarly)
+      return piece
+    }
+  }
+
+  /// R16: the earliest time the snapshot will change by itself.
+  private func nextTransition(now: Date) -> Date? {
+    guard let current = open, phase != .paused, phase != .ended else { return nil }
+    var candidates: [Date] = []
+    switch phase {
+    case .working: if rhythmOn, let end = workEnd { candidates.append(end) }
+    case .onBreak: if let end = breakEnd { candidates.append(end) }
+    case .overrun: candidates.append(current.start.addingTimeInterval(settings.overrunAutoEnd))
+    default: break
+    }
+    if let boundary = LocalTime.calendar(current.timeZoneID).dateInterval(of: .day, for: now)?.end,
+      boundary > now
+    {
+      candidates.append(boundary)
+    }
+    return candidates.min()
+  }
+
+  func snapshot(now: Date) -> TimerSnapshot {
     guard let sessionID else { return .idle }
-    var segments = closed
-    if let current = open { segments.append(segment(current, end: nil)) }
+    let segments = pieces(now: now)
     let planned: Date? = phase == .working ? workEnd : phase == .onBreak ? breakEnd : nil
     let chime: Chime?
     switch phase {
@@ -380,6 +432,6 @@ private struct Replay {
       pomodorosCompleted: pomodoros, segments: segments,
       settledThrough: segments.filter(\.isSettled).compactMap(\.end).max(),
       pendingWalkAway: nil, walkAwayOpen: false, endedAt: endedAt, nextChime: chime,
-      nextTransitionAt: nil, lastEffectiveAt: lastEffectiveAt)
+      nextTransitionAt: nextTransition(now: now), lastEffectiveAt: lastEffectiveAt)
   }
 }
