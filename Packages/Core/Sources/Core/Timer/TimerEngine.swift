@@ -41,6 +41,8 @@ private struct Replay {
     var target: WorkTarget
     var start: Date
     var timeZoneID: String
+    /// Mac idle time waiting for the user's answer (D8). Only work segments are ever pending.
+    var walkAwayPending = false
   }
 
   var sessionID: UUID?
@@ -59,6 +61,8 @@ private struct Replay {
   var workEnd: Date?  // planned work end; nil while the rhythm is suspended
   var suspendedRemaining: TimeInterval?
   var breakEnd: Date?
+  /// Mac: the chime's break, deferred while the user keeps typing. Work runs with no planned end until then.
+  var breakDue: BreakKind?
   var pomodoros = 0
   var endedAt: Date?
   var lastEffectiveAt: Date?
@@ -118,6 +122,7 @@ private struct Replay {
     paused = nil
     phase = .ended
     endedAt = overrunStart
+    flagUnansweredRanges()
   }
 
   // MARK: Actions
@@ -147,6 +152,16 @@ private struct Replay {
       applied = pause(at: t)
     case .resume:
       applied = resume(at: t, zone: zone)
+    case .deferBreakWhileActive:
+      applied = deferBreakWhileActive(at: t, zone: zone)
+    case .startBreak:
+      applied = startBreak(at: t, zone: zone)
+    case .markIdle:
+      applied = markIdle(at: t)
+    case .markReturned:
+      applied = markReturned(at: t, zone: zone)
+    case .resolveWalkAway(let choice):
+      applied = resolveWalkAway(choice)
     default:
       return  // later tasks add the other kinds
     }
@@ -238,12 +253,14 @@ private struct Replay {
     guard phase != .idle else { return false }
     close(at: t)
     breakKind = nil
+    breakDue = nil
     workEnd = nil
     breakEnd = nil
     paused = nil
     pending = nil
     phase = .ended
     endedAt = t
+    flagUnansweredRanges()  // R22
     return true
   }
 
@@ -272,7 +289,9 @@ private struct Replay {
     close(at: t)
     targetPomodoro = next.targetPomodoro
     open = Open(kind: .work, target: next.target, start: t, timeZoneID: zone)
-    if wasOn, !rhythmOn, let end = workEnd {
+    if breakDue != nil {
+      suspendIfRhythmOff()  // R18: a Pomodoro-off target drops the due break
+    } else if wasOn, !rhythmOn, let end = workEnd {
       suspendedRemaining = end.timeIntervalSince(t)
       workEnd = nil
     } else if !wasOn, rhythmOn {
@@ -281,9 +300,18 @@ private struct Replay {
     }
   }
 
-  /// R11.
+  /// R18: a Pomodoro-off target clears a due break and suspends the rhythm with nothing left,
+  /// so switching back to a Pomodoro job chimes at once.
+  private mutating func suspendIfRhythmOff() {
+    guard !rhythmOn else { return }
+    breakDue = nil
+    suspendedRemaining = 0
+  }
+
+  /// R11, or R18 when a break is due.
   private mutating func takeBreak(at t: Date, zone: String) -> Bool {
     guard phase == .working, let current = open else { return false }
+    if breakDue != nil { return startBreak(at: t, zone: zone) }
     close(at: t)
     workEnd = nil
     suspendedRemaining = nil
@@ -325,7 +353,9 @@ private struct Replay {
         pending = nil
       }
       open = Open(kind: .work, target: target, start: t, timeZoneID: zone)
-      if rhythmOn {
+      if breakDue != nil {
+        suspendIfRhythmOff()  // R18: a due break survives a pause unless the target turned the rhythm off
+      } else if rhythmOn {
         workEnd = t.addingTimeInterval(suspendedRemaining ?? settings.work)
         suspendedRemaining = nil
       }
@@ -338,6 +368,102 @@ private struct Replay {
       startFreshWork(at: t, zone: zone, after: held.target)
     }
     return true
+  }
+
+  // MARK: Mac activity
+
+  /// R17: typing at the chime. The break that just began is removed and its work interval carries on, with the
+  /// break due at the next pause. The work piece that closed at the chime stays final (D7).
+  private mutating func deferBreakWhileActive(at t: Date, zone: String) -> Bool {
+    guard phase == .onBreak, let kind = breakKind, kind == .short || kind == .long,
+      let current = open, current.kind == .breakTime, current.start.millis == t.millis,
+      let before = closed.last, before.kind == .work, before.end?.millis == t.millis
+    else { return false }
+    pomodoros -= 1
+    breakKind = nil
+    breakEnd = nil
+    breakDue = kind
+    open = Open(kind: .work, target: current.target, start: t, timeZoneID: zone)
+    phase = .working
+    workEnd = nil
+    suspendedRemaining = nil
+    if let next = pending {
+      pending = nil
+      switchWork(at: t, zone: zone, to: next)  // R10
+    }
+    return true
+  }
+
+  /// R18: the deferred break starts.
+  private mutating func startBreak(at t: Date, zone: String) -> Bool {
+    guard phase == .working, let due = breakDue, let current = open, t >= current.start
+    else { return false }
+    pomodoros += 1
+    close(at: t)
+    breakDue = nil
+    breakKind = due
+    breakEnd = t.addingTimeInterval(due == .long ? settings.longBreak : settings.shortBreak)
+    open = Open(kind: .breakTime, target: current.target, start: t, timeZoneID: zone)
+    phase = .onBreak
+    return true
+  }
+
+  /// R19.
+  private mutating func markIdle(at t: Date) -> Bool {
+    guard phase == .working, breakDue == nil, let current = open, !current.walkAwayPending,
+      t >= current.start
+    else { return false }
+    flagUnansweredRanges()
+    close(at: t)
+    open = Open(kind: .work, target: current.target, start: t, timeZoneID: current.timeZoneID)
+    open?.walkAwayPending = true
+    return true
+  }
+
+  /// R20: the idle range closes, still unanswered, and normal work starts.
+  private mutating func markReturned(at t: Date, zone: String) -> Bool {
+    guard phase == .working, let current = open, current.walkAwayPending, t >= current.start
+    else { return false }
+    close(at: t)
+    open = Open(kind: .work, target: current.target, start: t, timeZoneID: zone)
+    return true
+  }
+
+  /// R21: answers the latest closed, unanswered range. Ignored while that range is still open.
+  private mutating func resolveWalkAway(_ choice: TimerAction.WalkAwayChoice) -> Bool {
+    guard open?.walkAwayPending != true,
+      let index = closed.lastIndex(where: \.walkAwayPending), let end = closed[index].end
+    else { return false }
+    var range = closed[index]
+    range.walkAwayPending = false
+    switch choice {
+    case .keepAsWork:
+      closed[index] = range
+    case .makeBreak:
+      let split = min(range.start.addingTimeInterval(settings.shortBreak), end)
+      var rest: [Segment] = []
+      if split.millis < end.millis {
+        var overrun = range
+        overrun.kind = .breakOverrun
+        overrun.start = split
+        overrun.id = StableID.derive(from: range.sessionID, purpose: .segment, index: split.millis)
+        rest.append(overrun)
+      }
+      range.kind = .breakTime
+      range.end = split
+      closed.replaceSubrange(index...index, with: [range] + rest)
+    case .drop:
+      closed.remove(at: index)
+    }
+    return true
+  }
+
+  /// R22 (and R19): an unanswered range becomes work, flagged for review.
+  private mutating func flagUnansweredRanges() {
+    for index in closed.indices where closed[index].walkAwayPending {
+      closed[index].walkAwayPending = false
+      closed[index].needsReview = true
+    }
   }
 
   // MARK: Segments
@@ -356,7 +482,7 @@ private struct Replay {
       id: StableID.derive(from: session, purpose: .segment, index: s.start.millis),
       sessionID: session,
       target: s.target, kind: s.kind, start: s.start, end: end, timeZoneID: s.timeZoneID,
-      isSettled: end != nil, needsReview: false, walkAwayPending: false)
+      isSettled: false, needsReview: false, walkAwayPending: s.walkAwayPending)
   }
 
   // MARK: Result
@@ -384,6 +510,8 @@ private struct Replay {
       spans.append(DateInterval(start: tail.end, end: tail.end))
     }
     // R15: pieces of an open, non-pending work segment settle once a later piece exists.
+    // A closed segment settles only once answered: an unanswered walk-away range is still open to change (D3, D8).
+    let closedAndAnswered = whole.end != nil && !whole.walkAwayPending
     let settlesEarly = isOpen && whole.kind == .work && !whole.walkAwayPending
     return spans.enumerated().map { index, span in
       var piece = whole
@@ -391,7 +519,7 @@ private struct Replay {
       piece.start = span.start
       piece.end = isOpen && isLast ? nil : span.end
       piece.id = StableID.derive(from: whole.sessionID, purpose: .segment, index: span.start.millis)
-      piece.isSettled = piece.end != nil && (whole.isSettled || settlesEarly)
+      piece.isSettled = piece.end != nil && (closedAndAnswered || settlesEarly)
       return piece
     }
   }
@@ -428,10 +556,13 @@ private struct Replay {
       sessionID: sessionID, phase: phase, target: open?.target ?? paused?.target,
       pendingTarget: pending?.target,
       breakKind: breakKind,
-      phaseStartedAt: open?.start ?? paused?.start, phaseEndsAt: planned, breakDue: nil,
+      phaseStartedAt: open?.start ?? paused?.start, phaseEndsAt: planned, breakDue: breakDue,
       pomodorosCompleted: pomodoros, segments: segments,
       settledThrough: segments.filter(\.isSettled).compactMap(\.end).max(),
-      pendingWalkAway: nil, walkAwayOpen: false, endedAt: endedAt, nextChime: chime,
+      pendingWalkAway: closed.last(where: \.walkAwayPending).flatMap { range in
+        range.end.map { DateInterval(start: range.start, end: $0) }
+      },
+      walkAwayOpen: open?.walkAwayPending == true, endedAt: endedAt, nextChime: chime,
       nextTransitionAt: nextTransition(now: now), lastEffectiveAt: lastEffectiveAt)
   }
 }

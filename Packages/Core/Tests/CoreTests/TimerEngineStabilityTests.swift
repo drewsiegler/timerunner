@@ -12,6 +12,12 @@ let stabilityScenarios: [Scenario] =
     Scenario(
       t0: iso("2026-12-17T07:32:00Z"),
       steps: [step(0, start(A)), step(27, .keepGoing), step(40, stopped)]),
+    Scenario(steps: awaySteps + [step(46, .resolveWalkAway(choice: .makeBreak))]),
+    Scenario(
+      steps: [
+        step(0, start(A)), step(5, .markIdle, recordedAt: 15), step(40, .back),
+        step(41, .resolveWalkAway(choice: .makeBreak)),
+      ]),
   ]
 
 @Test(arguments: stabilityScenarios)
