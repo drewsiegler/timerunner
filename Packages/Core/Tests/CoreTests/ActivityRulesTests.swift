@@ -36,4 +36,26 @@ import Core
     let idle = Scenario(steps: [step(0, start(B)), step(20, .markIdle, recordedAt: 30)])
     #expect(decide(idle.snapshot(at: 45), input: 45, now: 45 + 1.0 / 60) == .init(kind: .markReturned, effectiveAt: t(45)))
   }
+  @Test func noDeferForABreakResumedAfterAPauseOrTakenByHand() {
+    let resumed = Scenario(steps: [step(0, start(A)), step(26, .pause), step(27, .resume)])
+    #expect(decide(resumed.snapshot(at: 27 + 1.0 / 60), input: 27 - 10.0 / 60, now: 27 + 1.0 / 60) == nil)
+    let manual = Scenario(steps: [step(0, start(A)), step(10, .takeBreak)])
+    #expect(decide(manual.snapshot(at: 10 + 1.0 / 60), input: 10 - 10.0 / 60, now: 10 + 1.0 / 60) == nil)
+  }
+  @Test func aDueBreakWithNoInputStartsAtOnce() {
+    let deferred = Scenario(steps: [step(0, start(A)), step(25, .deferBreakWhileActive, recordedAt: 25 + 1.0 / 60)])
+    #expect(decide(deferred.snapshot(at: 26), input: nil, now: 26) == .init(kind: .startBreak, effectiveAt: t(25)))
+  }
+  @Test func noWalkAwayWhileABreakIsDueOrTheRangeIsOpen() {
+    let deferred = Scenario(steps: [step(0, start(A)), step(25, .deferBreakWhileActive, recordedAt: 25 + 1.0 / 60)])
+    #expect(decide(deferred.snapshot(at: 40), input: 39.5, now: 40) == nil)
+    let idle = Scenario(steps: [step(0, start(B)), step(20, .markIdle, recordedAt: 30)])
+    #expect(decide(idle.snapshot(at: 50), input: 20, now: 50) == nil)  // still away: no second range
+    #expect(decide(idle.snapshot(at: 50), input: 10, now: 50) == nil)
+  }
+  @Test func noOverrunEndFromInputBeforeTheOverrunOrWhilePaused() {
+    #expect(decide(sc.snapshot(at: 32), input: 29, now: 32) == nil)
+    let paused = Scenario(steps: [step(0, start(B)), step(10, .pause)])
+    #expect(decide(paused.snapshot(at: 40), input: 10, now: 40) == nil)
+  }
 }

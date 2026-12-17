@@ -157,7 +157,7 @@ private struct Replay {
     case .startBreak:
       applied = startBreak(at: t, zone: zone)
     case .markIdle:
-      applied = markIdle(at: t)
+      applied = markIdle(at: t, zone: zone)
     case .markReturned:
       applied = markReturned(at: t, zone: zone)
     case .resolveWalkAway(let choice):
@@ -409,13 +409,13 @@ private struct Replay {
   }
 
   /// R19.
-  private mutating func markIdle(at t: Date) -> Bool {
+  private mutating func markIdle(at t: Date, zone: String) -> Bool {
     guard phase == .working, breakDue == nil, let current = open, !current.walkAwayPending,
       t >= current.start
     else { return false }
     flagUnansweredRanges()
     close(at: t)
-    open = Open(kind: .work, target: current.target, start: t, timeZoneID: current.timeZoneID)
+    open = Open(kind: .work, target: current.target, start: t, timeZoneID: zone)
     open?.walkAwayPending = true
     return true
   }

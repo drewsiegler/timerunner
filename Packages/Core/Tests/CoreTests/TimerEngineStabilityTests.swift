@@ -18,6 +18,18 @@ let stabilityScenarios: [Scenario] =
         step(0, start(A)), step(5, .markIdle, recordedAt: 15), step(40, .back),
         step(41, .resolveWalkAway(choice: .makeBreak)),
       ]),
+    Scenario(
+      steps: [
+        step(0, start(B)), step(10, .markIdle, recordedAt: 20), step(25, .markReturned),
+        step(40, .markIdle, recordedAt: 50), step(55, .markReturned),
+        step(56, .resolveWalkAway(choice: .keepAsWork)),
+      ]),
+    Scenario(steps: [step(0, start(B)), step(20, .markIdle, recordedAt: 30), step(50, stopped)]),
+    Scenario(
+      steps: [
+        step(0, start(A)), step(25, .deferBreakWhileActive, recordedAt: 25 + 1.0 / 60),
+        step(26, switchTo(B)), step(27, switchTo(A)), step(35, .back),
+      ]),
   ]
 
 @Test(arguments: stabilityScenarios)
