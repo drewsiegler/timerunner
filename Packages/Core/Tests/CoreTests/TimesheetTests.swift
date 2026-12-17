@@ -280,6 +280,52 @@ import Core
     #expect(!liveOverlaps(result))
   }
 
+  @Test func movingTheStartRepricesAtTheNewStart() throws {
+    // A's rate is 40 until 10:30 and 50 after.
+    let cs = try Timesheet.apply(.setTimes(id: s1.id, start: at("10:30"), end: at("10:45")), to: day, context: ctx)
+    let moved = try #require(cs.changes.first?.after)
+    #expect(moved.hourlyRate == 50 && moved.paid)
+    // An unpaid stored price becomes paid when the new start has a rate.
+    var unpaid = s1; unpaid.paid = false; unpaid.hourlyRate = nil
+    let cs2 = try Timesheet.apply(.setTimes(id: unpaid.id, start: at("10:30"), end: at("10:45")), to: [unpaid, s2, s3], context: ctx)
+    #expect(cs2.changes.first?.after.hourlyRate == 50 && cs2.changes.first?.after.paid == true)
+  }
+
+  @Test func changingOnlyTheEndKeepsTheRateAcrossARateChange() throws {
+    let cs = try Timesheet.apply(.setTimes(id: s1.id, start: s1.start, end: at("10:45")), to: day, context: ctx)
+    let kept = try #require(cs.changes.first?.after)
+    #expect(kept.hourlyRate == 40 && kept.paid)
+  }
+
+  @Test func midnightPiecesInheritTheNewPrice() throws {
+    let cs = try Timesheet.apply(.setTimes(id: s1.id, start: at("10:30"), end: iso("2026-12-17T08:30:00Z")), to: day, context: ctx)
+    let first = try #require(cs.changes.first?.after)
+    let piece = try #require(cs.changes.first { $0.after.id == testID(102) }?.after)
+    #expect(first.hourlyRate == 50 && piece.hourlyRate == 50 && piece.paid)
+  }
+
+  @Test func setRateOnWorkAndBreaks() throws {
+    let work = try Timesheet.apply(.setRate(id: s1.id, hourlyRate: 65), to: day, context: ctx)
+    let w = try #require(work.changes.first?.after)
+    #expect(w.hourlyRate == 65 && w.paid && w.edited && w.start == s1.start && w.end == s1.end)
+    #expect(work.notices.isEmpty && work.changes.count == 1)
+    let none = try Timesheet.apply(.setRate(id: s1.id, hourlyRate: nil), to: day, context: ctx)
+    #expect(none.changes.first?.after.hourlyRate == nil && none.changes.first?.after.paid == false)
+    let brk = try Timesheet.apply(.setRate(id: s3.id, hourlyRate: 30), to: day, context: ctx)
+    #expect(brk.changes.first?.after.hourlyRate == 30 && brk.changes.first?.after.paid == true)
+    var unpaidJobBreak = s3; unpaidJobBreak.id = testID(40); unpaidJobBreak.target = B
+    let brkB = try Timesheet.apply(.setRate(id: unpaidJobBreak.id, hourlyRate: 30), to: [unpaidJobBreak], context: ctx)
+    #expect(brkB.changes.first?.after.hourlyRate == 30 && brkB.changes.first?.after.paid == false)
+    #expect(throws: TimesheetError.notFound) {
+      try Timesheet.apply(.setRate(id: testID(99), hourlyRate: 1), to: day, context: ctx)
+    }
+  }
+
+  @Test func settingTheSameRateChangesNothing() throws {
+    let cs = try Timesheet.apply(.setRate(id: s1.id, hourlyRate: 40), to: day, context: ctx)
+    #expect(cs.changes.isEmpty && cs.notices.isEmpty)
+  }
+
   @Test func fieldValuesAreCanonical() {
     let s = s1
     #expect(s.value(of: .start) == "2026-12-16T17:00:00.000Z")

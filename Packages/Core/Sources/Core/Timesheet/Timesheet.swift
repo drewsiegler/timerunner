@@ -37,6 +37,8 @@ public enum TimesheetEdit: Hashable, Sendable {
   /// `.work` or `.breakTime` only.
   case setKind(id: UUID, kind: Stretch.Kind)
   case add(target: WorkTarget, kind: Stretch.Kind, start: Date, end: Date, timeZoneID: String)
+  /// Sets the stored rate by hand and recomputes `paid`. nil means no rate (unpaid).
+  case setRate(id: UUID, hourlyRate: Decimal?)
   case delete(id: UUID)
   case restore(id: UUID)
 }
@@ -121,6 +123,13 @@ private struct EditSession {
     case .setTimes(let id, let start, let end):
       var stretch = try live(id)
       try validateRange(start, end)
+      // Moving the start prices it like a new stretch at the new start. An end-only edit
+      // keeps the stored rate. Midnight pieces copy whichever price results.
+      if start != stretch.start {
+        let price = price(kind: stretch.kind, target: stretch.target, start: start)
+        stretch.hourlyRate = price.hourlyRate
+        stretch.paid = price.paid
+      }
       stretch.start = start
       stretch.end = end
       stretch.edited = true
@@ -172,8 +181,7 @@ private struct EditSession {
       var stretch = try live(id)
       guard kind != stretch.kind else { return id }
       stretch.kind = kind
-      let hasRate = stretch.hourlyRate != nil
-      stretch.paid = kind == .work ? hasRate : hasRate && breaksPaid(stretch.target)
+      stretch.paid = isPaid(kind: kind, hasRate: stretch.hourlyRate != nil, target: stretch.target)
       stretch.edited = true
       save(stretch)
       return id
@@ -189,6 +197,16 @@ private struct EditSession {
         meta: RecordMeta.new(at: context.now, by: context.device))
       place(stretch)
       return stretch.id
+
+    case .setRate(let id, let hourlyRate):
+      var stretch = try live(id)
+      try validateRange(stretch.start, stretch.end)
+      guard hourlyRate != stretch.hourlyRate else { return id }
+      stretch.hourlyRate = hourlyRate
+      stretch.paid = isPaid(kind: stretch.kind, hasRate: hourlyRate != nil, target: stretch.target)
+      stretch.edited = true
+      save(stretch)
+      return id
 
     case .delete(let id):
       var stretch = try live(id)
@@ -273,6 +291,14 @@ private struct EditSession {
   // MARK: Pricing
 
   private func breaksPaid(_ target: WorkTarget) -> Bool { context.breaksPaid[target.jobID] ?? false }
+
+  private func isPaid(kind: Stretch.Kind, hasRate: Bool, target: WorkTarget) -> Bool {
+    switch kind {
+    case .work: return hasRate
+    case .breakTime: return hasRate && breaksPaid(target)
+    case .breakOverrun: return false
+    }
+  }
 
   private func price(kind: Stretch.Kind, target: WorkTarget, start: Date) -> Price {
     Pricing.price(
