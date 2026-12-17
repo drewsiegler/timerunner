@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
 import Foundation
+import Core
 
 /// Shared test fixtures. Globals here must be `Sendable` (Swift 6 strict concurrency).
 
@@ -12,4 +13,31 @@ func iso(_ s: String) -> Date {
   let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
   if let d = try? fractional.parse(s) { return d }
   return try! plain.parse(s)
+}
+
+func testID(_ n: Int) -> UUID {
+  let hex = String(n, radix: 16, uppercase: true)
+  let padded = String(repeating: "0", count: max(0, 12 - hex.count)) + hex
+  return UUID(uuidString: "00000000-0000-4000-8000-" + padded) ?? UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+}
+
+let deviceA = DeviceID(rawValue: "device-A")
+let deviceB = DeviceID(rawValue: "device-B")
+let jobA = testID(0xA)
+let jobB = testID(0xB)
+let projectX = testID(0xF1)
+let A = WorkTarget(jobID: jobA)
+let AX = WorkTarget(jobID: jobA, projectID: projectX)
+let B = WorkTarget(jobID: jobB)
+
+func meta(_ at: Date, by: DeviceID = deviceA) -> RecordMeta { RecordMeta.new(at: at, by: by) }
+
+func stretch(
+  _ id: UUID, _ target: WorkTarget, _ kind: Stretch.Kind, from: String, to: String,
+  rate: Decimal?, paid: Bool, zone: String = la
+) -> Stretch {
+  Stretch(
+    id: id, sessionID: nil, target: target, kind: kind, start: iso(from), end: iso(to),
+    timeZoneID: zone, paid: paid, hourlyRate: rate, source: .timer, edited: false,
+    needsReview: false, meta: meta(iso(from)))
 }
