@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
+import Foundation
+
+/// Tells the user what an edit did to a neighbor, so the screen can say so.
+public struct TrimNotice: Hashable, Sendable {
+  public enum Kind: String, Hashable, Sendable { case trimmed, split, removed }
+  public var kind: Kind
+  public var stretchID: UUID
+  /// The neighbor as it was before the edit.
+  public var before: Stretch
+
+  public init(kind: Kind, stretchID: UUID, before: Stretch) {
+    self.kind = kind
+    self.stretchID = stretchID
+    self.before = before
+  }
+}
+
+public struct ChangeSet: Hashable, Sendable {
+  public var id: UUID
+  public var changes: [StretchChange]
+  public var notices: [TrimNotice]
+
+  public init(id: UUID, changes: [StretchChange], notices: [TrimNotice]) {
+    self.id = id
+    self.changes = changes
+    self.notices = notices
+  }
+}
+
+public enum TimesheetEdit: Hashable, Sendable {
+  case setTimes(id: UUID, start: Date, end: Date)
+  case split(id: UUID, at: Date)
+  case merge(first: UUID, second: UUID)
+  case move(id: UUID, to: WorkTarget)
+  /// `.work` or `.breakTime` only.
+  case setKind(id: UUID, kind: Stretch.Kind)
+  case add(target: WorkTarget, kind: Stretch.Kind, start: Date, end: Date, timeZoneID: String)
+  case delete(id: UUID)
+  case restore(id: UUID)
+}
+
+public enum TimesheetError: Error, Hashable, Sendable {
+  case notFound, endNotAfterStart, endInFuture, overlapsRunningTimer, invalidKind
+  case cannotMerge(MergeProblem)
+
+  public enum MergeProblem: String, Hashable, Sendable {
+    case notTouching, differentTarget, differentKind, differentRate, crossesMidnight
+  }
+}
+
+public struct EditContext: Sendable {
+  public var rates: RateBook
+  /// Whether breaks are paid, by job ID. A missing job counts as false.
+  public var breaksPaid: [UUID: Bool]
+  /// The running timer's unsettled time starts here. No edit may end after it.
+  public var lockedFrom: Date?
+  public var now: Date
+  public var device: DeviceID
+  public var makeID: @Sendable () -> UUID
+
+  public init(
+    rates: RateBook, breaksPaid: [UUID: Bool], lockedFrom: Date?, now: Date, device: DeviceID,
+    makeID: @escaping @Sendable () -> UUID
+  ) {
+    self.rates = rates
+    self.breaksPaid = breaksPaid
+    self.lockedFrom = lockedFrom
+    self.now = now
+    self.device = device
+    self.makeID = makeID
+  }
+}
+
+/// Hand edits to saved stretches. Stretches never overlap, time never lands on the wrong job,
+/// and a stretch is priced only by the rate in effect at its start.
+public enum Timesheet {
+  public static func apply(
+    _ edit: TimesheetEdit, to stretches: [Stretch], context: EditContext
+  ) throws -> ChangeSet {
+    var session = EditSession(stretches: stretches, context: context)
+    let changeSetID = context.makeID()
+    let primary = try session.run(edit)
+    return session.finish(id: changeSetID, primary: primary)
+  }
+
+  /// A change set that puts every stretch in `changeSet` back to its earlier content, and
+  /// tombstones the ones it created. Stretches no longer in `current` are skipped.
+  public static func undo(
+    _ changeSet: ChangeSet, current: [Stretch], context: EditContext
+  ) -> ChangeSet {
+    let byID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var changes: [StretchChange] = []
+    for change in changeSet.changes {
+      guard let now = byID[change.after.id] else { continue }
+      var restored = change.before ?? now
+      if change.before == nil { restored.meta.deletedAt = context.now }
+      restored.meta.touch(at: context.now, by: context.device)
+      if restored.hasSameContent(as: now) { continue }
+      changes.append(StretchChange(before: now, after: restored))
+    }
+    return ChangeSet(id: context.makeID(), changes: changes, notices: [])
+  }
+}
+
+/// The working state of one `apply` call.
+private struct EditSession {
+  let context: EditContext
+  var working: [UUID: Stretch]
+  let original: [UUID: Stretch]
+  var touched: Set<UUID> = []
+  var notices: [TrimNotice] = []
+
+  init(stretches: [Stretch], context: EditContext) {
+    self.context = context
+    let byID = Dictionary(stretches.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    working = byID
+    original = byID
+  }
+
+  /// Runs the edit and returns the ID of the stretch that goes first in the change set.
+  mutating func run(_ edit: TimesheetEdit) throws -> UUID {
+    switch edit {
+    case .setTimes(let id, let start, let end):
+      var stretch = try live(id)
+      try validateRange(start, end)
+      stretch.start = start
+      stretch.end = end
+      stretch.edited = true
+      place(stretch)
+      return id
+
+    case .split(let id, let at):
+      var first = try live(id)
+      guard at > first.start, at < first.end else { throw TimesheetError.endNotAfterStart }
+      var second = first
+      second.id = context.makeID()
+      second.start = at
+      second.meta = RecordMeta.new(at: context.now, by: context.device)
+      first.end = at
+      first.edited = true
+      second.edited = true
+      save(first)
+      save(second)
+      return id
+
+    case .merge(let firstID, let secondID):
+      var first = try live(firstID)
+      var second = try live(secondID)
+      try checkMergeable(first, second)
+      first.end = second.end
+      first.edited = true
+      second.edited = true
+      second.meta.deletedAt = context.now
+      save(first)
+      save(second)
+      return firstID
+
+    case .move(let id, let target):
+      var stretch = try live(id)
+      guard target != stretch.target else { return id }
+      stretch.target = target
+      let price = price(kind: stretch.kind, target: target, start: stretch.start)
+      stretch.hourlyRate = price.hourlyRate
+      stretch.paid = price.paid
+      stretch.edited = true
+      save(stretch)
+      return id
+
+    case .setKind(let id, let kind):
+      guard kind == .work || kind == .breakTime else { throw TimesheetError.invalidKind }
+      var stretch = try live(id)
+      stretch.kind = kind
+      let hasRate = stretch.hourlyRate != nil
+      stretch.paid = kind == .work ? hasRate : hasRate && breaksPaid(stretch.target)
+      stretch.edited = true
+      save(stretch)
+      return id
+
+    case .add(let target, let kind, let start, let end, let timeZoneID):
+      guard kind == .work || kind == .breakTime else { throw TimesheetError.invalidKind }
+      try validateRange(start, end)
+      let price = price(kind: kind, target: target, start: start)
+      let stretch = Stretch(
+        id: context.makeID(), sessionID: nil, target: target, kind: kind, start: start, end: end,
+        timeZoneID: timeZoneID, paid: price.paid, hourlyRate: price.hourlyRate, source: .manual,
+        edited: false, needsReview: false,
+        meta: RecordMeta.new(at: context.now, by: context.device))
+      place(stretch)
+      return stretch.id
+
+    case .delete(let id):
+      var stretch = try live(id)
+      stretch.edited = true
+      stretch.meta.deletedAt = context.now
+      save(stretch)
+      return id
+
+    case .restore(let id):
+      guard var stretch = working[id], stretch.meta.isDeleted else {
+        throw TimesheetError.notFound
+      }
+      try validateRange(stretch.start, stretch.end)
+      stretch.meta.deletedAt = nil
+      stretch.edited = true
+      place(stretch)
+      return id
+    }
+  }
+
+  /// The edited stretch first, then the others by start.
+  func finish(id: UUID, primary: UUID) -> ChangeSet {
+    let others = touched.subtracting([primary]).compactMap { working[$0] }
+      .sorted { ($0.start, $0.id.uuidString) < ($1.start, $1.id.uuidString) }
+    let ordered = (working[primary].map { [$0] } ?? []) + others
+    let changes = ordered.map { StretchChange(before: original[$0.id], after: $0) }
+    return ChangeSet(id: id, changes: changes, notices: notices)
+  }
+
+  // MARK: Validation
+
+  private func live(_ id: UUID) throws -> Stretch {
+    guard let stretch = working[id], !stretch.meta.isDeleted else { throw TimesheetError.notFound }
+    return stretch
+  }
+
+  private func validateRange(_ start: Date, _ end: Date) throws {
+    guard end.millis > start.millis else { throw TimesheetError.endNotAfterStart }
+    guard end <= context.now else { throw TimesheetError.endInFuture }
+    if let lockedFrom = context.lockedFrom, end > lockedFrom {
+      throw TimesheetError.overlapsRunningTimer
+    }
+  }
+
+  private func checkMergeable(_ first: Stretch, _ second: Stretch) throws {
+    if first.end != second.start { throw TimesheetError.cannotMerge(.notTouching) }
+    if first.target != second.target { throw TimesheetError.cannotMerge(.differentTarget) }
+    if first.kind != second.kind { throw TimesheetError.cannotMerge(.differentKind) }
+    if first.hourlyRate != second.hourlyRate || first.paid != second.paid {
+      throw TimesheetError.cannotMerge(.differentRate)
+    }
+    let span = DateInterval(start: first.start, end: second.end)
+    if LocalTime.splitAtDayBoundaries(span, in: first.timeZoneID).count > 1 {
+      throw TimesheetError.cannotMerge(.crossesMidnight)
+    }
+  }
+
+  // MARK: Pricing
+
+  private func breaksPaid(_ target: WorkTarget) -> Bool { context.breaksPaid[target.jobID] ?? false }
+
+  private func price(kind: Stretch.Kind, target: WorkTarget, start: Date) -> Price {
+    Pricing.price(
+      kind: kind, target: target, start: start, rates: context.rates,
+      breaksPaid: breaksPaid(target))
+  }
+
+  // MARK: Saving and overlaps
+
+  /// Touches the stretch and records it as changed.
+  private mutating func save(_ stretch: Stretch) {
+    var stretch = stretch
+    stretch.meta.touch(at: context.now, by: context.device)
+    working[stretch.id] = stretch
+    touched.insert(stretch.id)
+  }
+
+  /// Saves `stretch` over its own range: clears every live neighbor out of the way, then splits
+  /// the stretch at local midnights. The first piece keeps its ID.
+  private mutating func place(_ stretch: Stretch) {
+    clearNeighbors(of: stretch)
+    let range = DateInterval(start: stretch.start, end: stretch.end)
+    let pieces = LocalTime.splitAtDayBoundaries(range, in: stretch.timeZoneID)
+    for (index, piece) in pieces.enumerated() {
+      var part = stretch
+      part.start = piece.start
+      part.end = piece.end
+      if index > 0 {
+        part.id = context.makeID()
+        part.meta = RecordMeta.new(at: context.now, by: context.device)
+      }
+      save(part)
+    }
+  }
+
+  private mutating func clearNeighbors(of edited: Stretch) {
+    let (s, e) = (edited.start, edited.end)
+    let neighbors = working.values
+      .filter { $0.id != edited.id && !$0.meta.isDeleted && $0.start < e && $0.end > s }
+      .sorted { ($0.start, $0.id.uuidString) < ($1.start, $1.id.uuidString) }
+    for neighbor in neighbors {
+      var changed = neighbor
+      changed.edited = true
+      if neighbor.start >= s && neighbor.end <= e {
+        changed.meta.deletedAt = context.now
+        notices.append(TrimNotice(kind: .removed, stretchID: neighbor.id, before: neighbor))
+      } else if neighbor.start < s && neighbor.end > e {
+        var tail = neighbor
+        tail.id = context.makeID()
+        tail.start = e
+        tail.edited = true
+        tail.meta = RecordMeta.new(at: context.now, by: context.device)
+        changed.end = s
+        save(tail)
+        notices.append(TrimNotice(kind: .split, stretchID: neighbor.id, before: neighbor))
+      } else {
+        if neighbor.start < s { changed.end = s } else { changed.start = e }
+        notices.append(TrimNotice(kind: .trimmed, stretchID: neighbor.id, before: neighbor))
+      }
+      save(changed)
+    }
+  }
+}

@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
+import Foundation
+import Testing
+
+import Core
+
+@Suite struct TimesheetTests {
+  /// "HH:mm" local time on Dec 16 in Los Angeles (UTC = local + 8 h).
+  func at(_ hhmm: String) -> Date { iso("2026-12-16T\(hhmm):00Z").addingTimeInterval(8 * 3600) }
+
+  let now = iso("2026-12-17T20:00:00Z")
+
+  var s1: Stretch { stretch(testID(1), A, .work, from: "2026-12-16T17:00:00Z", to: "2026-12-16T18:00:00Z", rate: 40, paid: true) }
+  var s2: Stretch { stretch(testID(2), B, .work, from: "2026-12-16T18:00:00Z", to: "2026-12-16T19:00:00Z", rate: 24, paid: true) }
+  var s3: Stretch { stretch(testID(3), A, .breakTime, from: "2026-12-16T19:00:00Z", to: "2026-12-16T19:30:00Z", rate: 50, paid: true) }
+  var day: [Stretch] { [s1, s2, s3] }
+
+  var rates: RateBook {
+    func p(_ n: Int, _ owner: RatePeriod.Owner, _ from: String?, _ rate: Decimal) -> RatePeriod {
+      RatePeriod(id: testID(n), owner: owner, effectiveFrom: from.map(iso), hourlyRate: rate, meta: meta(iso("2026-01-01T00:00:00Z")))
+    }
+    return RateBook([
+      p(1, .job(jobA), nil, 40),
+      p(2, .job(jobA), "2026-12-16T18:30:00Z", 50),
+      p(3, .job(jobB), nil, 24),
+    ])
+  }
+
+  func context(lockedFrom: Date? = nil, now: Date? = nil) -> EditContext {
+    EditContext(
+      rates: rates, breaksPaid: [jobA: true, jobB: false], lockedFrom: lockedFrom,
+      now: now ?? self.now, device: deviceB, makeID: sequentialIDs(from: 101))
+  }
+
+  var ctx: EditContext { context() }
+
+  @Test func extendingTrimsTheNextStretch() throws {
+    let cs = try Timesheet.apply(.setTimes(id: s1.id, start: s1.start, end: at("10:15")), to: day, context: ctx)
+    #expect(cs.changes.map(\.after.id) == [s1.id, s2.id])
+    #expect(cs.changes[1].after.start == at("10:15") && cs.changes[1].after.edited)
+    #expect(cs.notices.map(\.kind) == [.trimmed])
+    #expect(cs.changes[0].after.hourlyRate == 40)
+    #expect(
+      cs.changes[0].diffs == [
+        FieldDiff(field: .end, old: "2026-12-16T18:00:00.000Z", new: "2026-12-16T18:15:00.000Z"),
+        FieldDiff(field: .edited, old: "false", new: "true"),
+      ])
+    #expect(cs.changes[0].after.meta.modifiedAt == now && cs.changes[0].after.meta.modifiedBy == deviceB)
+  }
+
+  @Test func addingInsideAStretchSplitsIt() throws {
+    let cs = try Timesheet.apply(.add(target: B, kind: .work, start: at("09:20"), end: at("09:40"), timeZoneID: la), to: day, context: ctx)
+    let manual = try #require(cs.changes.first?.after)
+    #expect(manual.id == testID(102) && manual.source == .manual && manual.hourlyRate == 24 && manual.paid && !manual.edited)
+    #expect(cs.changes.contains { $0.after.id == s1.id && $0.after.end == at("09:20") })
+    #expect(cs.changes.contains { $0.after.id == testID(103) && $0.after.start == at("09:40") && $0.after.end == at("10:00") })
+    #expect(cs.notices.map(\.kind) == [.split])
+    #expect(cs.id == testID(101))
+  }
+
+  @Test func coveringANeighborRemovesIt() throws {
+    let cs = try Timesheet.apply(.setTimes(id: s1.id, start: s1.start, end: at("11:00")), to: day, context: ctx)
+    let gone = try #require(cs.changes.first { $0.after.id == s2.id })
+    #expect(gone.after.meta.deletedAt == now)
+    #expect(cs.notices.map(\.kind) == [.removed])
+    #expect(cs.notices.first?.before == s2)
+  }
+
+  @Test func splitKeepsRate() throws {
+    let cs = try Timesheet.apply(.split(id: s1.id, at: at("09:30")), to: day, context: ctx)
+    let second = try #require(cs.changes.first { $0.after.id == testID(102) }?.after)
+    #expect(second.start == at("09:30") && second.end == at("10:00") && second.hourlyRate == 40 && second.edited)
+    let first = try #require(cs.changes.first { $0.after.id == s1.id }?.after)
+    #expect(first.end == at("09:30") && first.edited && first.hourlyRate == 40)
+  }
+
+  @Test func mergeRules() throws {
+    #expect(throws: TimesheetError.cannotMerge(.differentTarget)) {
+      try Timesheet.apply(.merge(first: s1.id, second: s2.id), to: day, context: ctx)
+    }
+    let split = try Timesheet.apply(.split(id: s1.id, at: at("09:30")), to: day, context: ctx)
+    let after = day.map { old in split.changes.first { $0.after.id == old.id }?.after ?? old } + split.changes.filter { $0.before == nil }.map(\.after)
+    let merged = try Timesheet.apply(.merge(first: s1.id, second: testID(102)), to: after, context: context())
+    let first = try #require(merged.changes.first?.after)
+    #expect(first.id == s1.id && first.start == at("09:00") && first.end == at("10:00"))
+    let second = try #require(merged.changes.first { $0.after.id == testID(102) }?.after)
+    #expect(second.meta.deletedAt == now)
+  }
+
+  @Test func mergeProblems() throws {
+    let a = s1
+    var gap = a; gap.id = testID(20); gap.start = at("10:30"); gap.end = at("11:00")
+    #expect(throws: TimesheetError.cannotMerge(.notTouching)) {
+      try Timesheet.apply(.merge(first: a.id, second: gap.id), to: [a, gap], context: ctx)
+    }
+    var kind = a; kind.id = testID(21); kind.kind = .breakTime; kind.start = a.end; kind.end = at("10:30")
+    #expect(throws: TimesheetError.cannotMerge(.differentKind)) {
+      try Timesheet.apply(.merge(first: a.id, second: kind.id), to: [a, kind], context: ctx)
+    }
+    var rate = a; rate.id = testID(22); rate.hourlyRate = 45; rate.start = a.end; rate.end = at("10:30")
+    #expect(throws: TimesheetError.cannotMerge(.differentRate)) {
+      try Timesheet.apply(.merge(first: a.id, second: rate.id), to: [a, rate], context: ctx)
+    }
+    var late = a; late.id = testID(23); late.start = iso("2026-12-17T08:00:00Z"); late.end = iso("2026-12-17T08:30:00Z")
+    var early = a; early.id = testID(24); early.start = iso("2026-12-17T07:30:00Z"); early.end = late.start
+    #expect(throws: TimesheetError.cannotMerge(.crossesMidnight)) {
+      try Timesheet.apply(.merge(first: early.id, second: late.id), to: [early, late], context: ctx)
+    }
+  }
+
+  @Test func moveReprices() throws {
+    let cs = try Timesheet.apply(.move(id: s2.id, to: A), to: day, context: ctx)
+    let moved = try #require(cs.changes.first?.after)
+    #expect(moved.target == A && moved.hourlyRate == 40 && moved.paid && moved.edited)
+
+    let late = stretch(testID(30), B, .work, from: "2026-12-16T19:45:00Z", to: "2026-12-16T20:15:00Z", rate: 24, paid: true)
+    let cs2 = try Timesheet.apply(.move(id: late.id, to: A), to: day + [late], context: ctx)
+    #expect(cs2.changes.first?.after.hourlyRate == 50)
+  }
+
+  @Test func setKindRecomputesPaid() throws {
+    let a = try Timesheet.apply(.setKind(id: s1.id, kind: .breakTime), to: day, context: ctx)
+    #expect(a.changes.first?.after.kind == .breakTime && a.changes.first?.after.paid == true)
+    let b = try Timesheet.apply(.setKind(id: s2.id, kind: .breakTime), to: day, context: ctx)
+    #expect(b.changes.first?.after.paid == false && b.changes.first?.after.hourlyRate == 24)
+    let c = try Timesheet.apply(.setKind(id: s3.id, kind: .work), to: day, context: ctx)
+    #expect(c.changes.first?.after.paid == true)
+  }
+
+  @Test func endPastMidnightSplits() throws {
+    let cs = try Timesheet.apply(.setTimes(id: s2.id, start: s2.start, end: iso("2026-12-17T08:30:00Z")), to: day, context: ctx)
+    let first = try #require(cs.changes.first?.after)
+    #expect(first.id == s2.id && first.start == at("10:00") && first.end == iso("2026-12-17T08:00:00Z"))
+    let piece = try #require(cs.changes.first { $0.after.id == testID(102) }?.after)
+    #expect(piece.start == iso("2026-12-17T08:00:00Z") && piece.end == iso("2026-12-17T08:30:00Z"))
+    #expect(piece.hourlyRate == 24 && piece.paid)
+    let removed = try #require(cs.changes.first { $0.after.id == s3.id }?.after)
+    #expect(removed.meta.deletedAt == now)
+    #expect(cs.notices.map(\.kind) == [.removed])
+  }
+
+  @Test func validation() throws {
+    let lock = at("11:00")
+    #expect(throws: TimesheetError.notFound) { try Timesheet.apply(.delete(id: testID(99)), to: day, context: ctx) }
+    #expect(throws: TimesheetError.endNotAfterStart) {
+      try Timesheet.apply(.setTimes(id: s1.id, start: at("10:00"), end: at("10:00")), to: day, context: ctx)
+    }
+    #expect(throws: TimesheetError.endInFuture) {
+      try Timesheet.apply(.setTimes(id: s1.id, start: s1.start, end: iso("2026-12-17T20:00:01Z")), to: day, context: ctx)
+    }
+    #expect(throws: TimesheetError.overlapsRunningTimer) {
+      try Timesheet.apply(
+        .add(target: A, kind: .work, start: at("11:30"), end: at("12:00"), timeZoneID: la), to: day,
+        context: context(lockedFrom: lock))
+    }
+    #expect(throws: TimesheetError.invalidKind) {
+      try Timesheet.apply(.setKind(id: s1.id, kind: .breakOverrun), to: day, context: ctx)
+    }
+    // Ending exactly at the lock is fine.
+    let ok = try Timesheet.apply(
+      .add(target: A, kind: .work, start: at("10:30"), end: lock, timeZoneID: la), to: day,
+      context: context(lockedFrom: lock))
+    #expect(ok.changes.first?.after.end == lock)
+    // Deleted stretches are ignored.
+    var dead = s1; dead.meta.deletedAt = now
+    #expect(throws: TimesheetError.notFound) {
+      try Timesheet.apply(.setKind(id: dead.id, kind: .breakTime), to: [dead], context: ctx)
+    }
+    #expect(throws: TimesheetError.notFound) {
+      try Timesheet.apply(.restore(id: s1.id), to: day, context: ctx)
+    }
+  }
+
+  @Test func deleteThenRestoreTrimsWhatWasAddedSince() throws {
+    let del = try Timesheet.apply(.delete(id: s1.id), to: day, context: ctx)
+    #expect(del.changes.map(\.after.id) == [s1.id])
+    #expect(del.changes[0].after.meta.deletedAt == now)
+    #expect(del.changes[0].after.hourlyRate == 40)
+    let afterDelete = [del.changes[0].after, s2, s3]
+
+    let add = try Timesheet.apply(
+      .add(target: B, kind: .work, start: at("09:00"), end: at("09:30"), timeZoneID: la), to: afterDelete, context: context())
+    let manual = try #require(add.changes.first?.after)
+    let now2 = [del.changes[0].after, manual, s2, s3]
+
+    let restored = try Timesheet.apply(.restore(id: s1.id), to: now2, context: context())
+    let r = try #require(restored.changes.first?.after)
+    #expect(r.id == s1.id && r.meta.deletedAt == nil && r.start == at("09:00") && r.end == at("10:00"))
+    let trimmed = try #require(restored.changes.first { $0.after.id == manual.id }?.after)
+    #expect(trimmed.meta.deletedAt == now)
+    #expect(restored.notices.map(\.kind) == [.removed])
+  }
+
+  @Test func undoRestoresEverything() throws {
+    let add = try Timesheet.apply(.add(target: B, kind: .work, start: at("09:20"), end: at("09:40"), timeZoneID: la), to: day, context: ctx)
+    var current = day.filter { $0.id != s1.id }
+    current += add.changes.map(\.after)
+    let undo = Timesheet.undo(add, current: current, context: context())
+    let s1Back = try #require(undo.changes.first { $0.after.id == s1.id }?.after)
+    #expect(s1Back.hasSameContent(as: s1))
+    #expect(s1Back.meta.modifiedAt == now)
+    for id in [testID(102), testID(103)] {
+      let c = try #require(undo.changes.first { $0.after.id == id })
+      #expect(c.after.meta.deletedAt == now)
+      #expect(c.before?.meta.deletedAt == nil)
+    }
+    #expect(undo.changes.count == 3)
+  }
+
+  @Test func fieldValuesAreCanonical() {
+    let s = s1
+    #expect(s.value(of: .start) == "2026-12-16T17:00:00.000Z")
+    #expect(s.value(of: .hourlyRate) == "40")
+    #expect(s.value(of: .paid) == "true")
+    #expect(s.value(of: .jobID) == jobA.uuidString)
+    #expect(s.value(of: .projectID) == nil)
+    #expect(s.value(of: .kind) == "work")
+    #expect(s.value(of: .deletedAt) == nil)
+    var t = s; t.meta.modifiedAt = iso("2030-01-01T00:00:00Z")
+    #expect(s.hasSameContent(as: t))
+    t.paid = false
+    #expect(!s.hasSameContent(as: t))
+  }
+}

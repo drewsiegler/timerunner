@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
 import Foundation
 import Core
+import Synchronization
 
 /// Shared test fixtures. Globals here must be `Sendable` (Swift 6 strict concurrency).
 
@@ -40,4 +41,15 @@ func stretch(
     id: id, sessionID: nil, target: target, kind: kind, start: iso(from), end: iso(to),
     timeZoneID: zone, paid: paid, hourlyRate: rate, source: .timer, edited: false,
     needsReview: false, meta: meta(iso(from)))
+}
+
+/// An ID generator that hands out `testID(first)`, `testID(first + 1)`, ... Safe to share across threads.
+func sequentialIDs(from first: Int) -> @Sendable () -> UUID {
+  let next = Mutex(first)
+  return {
+    next.withLock { n in
+      defer { n += 1 }
+      return testID(n)
+    }
+  }
 }
