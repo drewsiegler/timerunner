@@ -21,7 +21,14 @@ These fill gaps the spec leaves to the builder. Every task assumes them.
 - **D3. Settled means final.** A piece is settled when it is closed and no later action may change it. Phase 2's `TimerService` clamps each new action's effective time to at least the snapshot's `settledThrough`. That makes "settled pieces never change" hold. Task 7 pins it with a property test. Timesheet edits must end by the snapshot's `lockedFrom`, the start of the earliest unsettled segment, so a hand-made stretch can never overlap time the timer hasn't saved yet (such as an unanswered walk-away). The one deliberate exception to "settled is final" is a sync conflict's superseded stop (Task 10), whose changes reach saved stretches through `stretchUpdates`.
 - **D4. Actions carry their context.** `start` records the Pomodoro settings and the job's Pomodoro flag, and `switchTarget` records the new job's flag. Changing settings later never rewrites a session.
 - **D5. Rate history.** A job's first rate period is effective "from the beginning" (`effectiveFrom == nil`), so a backdated manual stretch still gets a rate. A project period with a `nil` rate means "no override from here on".
-- **D6. Stretches keep their rate.** A stretch stores `hourlyRate` and `paid`, and `amount` is computed from them. An edit keeps the stored rate unless it moves the stretch to another job or project (rate as of the stretch's start), or the stretch is new.
+- **D6. Stretches keep their rate.** A stretch stores `hourlyRate`, `paid` and `rateSetByHand`, and `amount` is computed from them. Changing a rate in the rate book never rewrites a saved stretch. Only an edit changes a stretch's price, and only in these ways (spec §5.4 and §5.6; Drew, 2026-12-17):
+  - A new stretch, from the timer or added by hand, is priced at its start, and `rateSetByHand` is false.
+  - Editing the start re-prices the stretch at its new start, unless its rate was set by hand. Editing only the end keeps the rate and `paid`.
+  - Setting the rate by hand stores that rate (nil means none) and sets `rateSetByHand`. A hand-set rate and `paid` stay through any change to the stretch's times.
+  - Moving the stretch to another job or project re-prices it at its start and clears `rateSetByHand`. A move that changes only the sub-task keeps the rate, `paid` and the flag.
+  - Changing work to break, or back, works `paid` out again and leaves the rate and the flag alone.
+  - Split halves and midnight pieces copy the price of the stretch they came from. A neighbor that an edit trims or splits keeps its price, and so do delete and restore.
+  - A merge needs equal rates and `paid` flags, and the merged stretch is hand-set if either one was.
 - **D7. Keep going at or after the chime splits work at the chime.** That covers the iPhone's Keep going and the Mac's "still typing" deferral, so the work piece that closed at the chime stays final.
 - **D8. Walk-away ranges wait for an answer.** On the Mac, an idle stretch of 10 minutes or more becomes a *pending* segment. It is not settled until the user answers. If the session ends unanswered, it stays work and is flagged `needsReview`.
 - **D9. Edits and reports are built here.** Spec §7 lists timesheet editing and reports under phase 2. Their logic is pure and money-critical, so it is built and tested in Core now, and phase 2 adds only storage and UI.
@@ -33,7 +40,7 @@ These fill gaps the spec leaves to the builder. Every task assumes them.
 These touch how time or pay is counted (spec §5.3–5.4). The plan uses the default shown until Drew answers. If he answers differently, change the named test first.
 
 1. **Late Keep going.** If Keep going comes after the chime but before the break's scheduled end, the break is cancelled and the time since the chime counts as work. After the break's scheduled end, Keep going acts like Back. *(Task 5, cases "late keep going…")*
-2. **The breaks-paid switch has no history.** A saved stretch keeps its `paid` flag. An edit that changes a stretch's job or kind uses the job's current switch. The alternative is giving the switch a history like rates. *(Task 9)*
+2. **The breaks-paid switch has no history.** A saved stretch keeps its `paid` flag. An edit that re-prices it (D6), changes its kind or sets its rate by hand works `paid` out again with the job's current switch. The alternative is giving the switch a history like rates. *(Task 9)*
 3. **Hand edits skip the break cap.** Timer-recorded breaks are paid only up to their scheduled length (spec). A break whose times the user edits, or work the user turns into a break, is not capped. *(Task 9)*
 4. **Walk-away "make it a break".** The idle time becomes a break up to the short-break length (paid if the job pays breaks), and the rest becomes unpaid overrun. *(Task 8)*
 5. **Stop during an overrun.** A manual stop during an overrun keeps the overrun (unpaid) up to the stop. The 30-minute auto-end drops it, as the spec says. *(Task 5)*
@@ -360,7 +367,7 @@ Use `Calendar.dateInterval(of: .day, for:)` for day boundaries, so a day whose m
     enum Source: String, Sendable, Codable { case timer, manual, nudge }
     var id: UUID; var sessionID: UUID?; var target: WorkTarget; var kind: Kind
     var start: Date; var end: Date; var timeZoneID: String
-    var paid: Bool; var hourlyRate: Decimal?; var source: Source
+    var paid: Bool; var hourlyRate: Decimal?; var rateSetByHand: Bool; var source: Source
     var edited: Bool; var needsReview: Bool; var meta: RecordMeta
     var millis: Millis { get }            // Millis.between(start, end)
     var amount: Decimal { get }           // paid with a rate ? Money.amount : 0
@@ -393,6 +400,7 @@ Use `Calendar.dateInterval(of: .day, for:)` for day boundaries, so a day whose m
   }
   ```
 - `Stretch` and `RatePeriod` encode `hourlyRate` as a JSON **string** (`Decimal.description`) and decode it with `Decimal(string:locale:)` using `en_US_POSIX`. A JSON number would pass through `Double` and could change the cents.
+- `Stretch.rateSetByHand` is a plain JSON Bool that is always written, and a missing key decodes as false. It is the last parameter of `Stretch.init`, with a default of false.
 - Never rename a `TimerAction.Kind` case or label. Phase 2 stores these as JSON. Add new cases instead.
 - Fixtures added: `testID(_ n: Int) -> UUID` (`00000000-0000-4000-8000-` followed by `n` as 12 hex digits), `deviceA`/`deviceB` (`DeviceID(rawValue: "device-A")`, `"device-B"`), `jobA = testID(0xA)`, `jobB = testID(0xB)`, `projectX = testID(0xF1)`, targets `A`, `AX` (jobA + projectX) and `B`, plus `meta(_ at: Date, by: DeviceID = deviceA) -> RecordMeta` and `stretch(_ id: UUID, _ target: WorkTarget, _ kind: Stretch.Kind, from: String, to: String, rate: Decimal?, paid: Bool, zone: String = la) -> Stretch` (source `.timer`, not edited, meta at `from`).
 
@@ -968,7 +976,7 @@ Add `Scenario(steps: awaySteps + [step(46, .resolveWalkAway(choice: .makeBreak))
   ```swift
   extension Stretch {
     public enum Field: String, CaseIterable, Hashable, Sendable, Codable {
-      case start, end, jobID, projectID, subTaskID, kind, paid, hourlyRate, timeZoneID, source, sessionID, edited, needsReview, deletedAt }
+      case start, end, jobID, projectID, subTaskID, kind, paid, hourlyRate, rateSetByHand, timeZoneID, source, sessionID, edited, needsReview, deletedAt }   // 15 cases
     /// Canonical text: instants ISO 8601 UTC with milliseconds; decimals `description`; Bools "true"/"false"; UUIDs uppercase; nil → nil.
     public func value(of field: Field) -> String?
     public func hasSameContent(as other: Stretch) -> Bool   // every Field equal (meta timestamps ignored)
@@ -987,6 +995,7 @@ Add `Scenario(steps: awaySteps + [step(46, .resolveWalkAway(choice: .makeBreak))
     case move(id: UUID, to: WorkTarget)
     case setKind(id: UUID, kind: Stretch.Kind)                   // .work or .breakTime only
     case add(target: WorkTarget, kind: Stretch.Kind, start: Date, end: Date, timeZoneID: String)
+    case setRate(id: UUID, hourlyRate: Decimal?)                 // by hand; nil = no rate
     case delete(id: UUID)
     case restore(id: UUID)
   }
@@ -1014,7 +1023,13 @@ Rules (spec §5.6, D6, Q2, Q3):
   - Otherwise trim N's overlapping side (`.trimmed`).
   - Each changed neighbor gets `edited = true` and a `TrimNotice`.
 - **Midnight.** If E crosses a local day boundary, it splits. The first piece keeps E's ID, and the later pieces get `makeID` IDs.
-- **Pricing.** `setTimes`, `split`, `merge` and `delete` keep each stretch's stored rate and paid flag. `move` re-prices at the stretch's start for the new target and uses the new job's current breaks switch. `setKind` keeps the rate and recomputes `paid`: work → `rate != nil`, break → `rate != nil && breaksPaid[job]`. `add` prices like a new stretch with `source = .manual` and `edited = false`. Hand edits never apply the break cap (Q3).
+- **Pricing** (D6). `paid` is worked out from the rate and the job's current breaks switch: work → `rate != nil`, break → `rate != nil && breaksPaid[job]`, overrun → false. Hand edits never apply the break cap (Q3). Per edit:
+  - `setTimes` re-prices at the new start, but only when the start changes and `rateSetByHand` is false. An end-only edit, or any edit to a hand-set stretch, keeps the rate and `paid`. Midnight pieces copy the resulting price and flag.
+  - `split` copies the rate, `paid` and the flag to both halves. `merge` sets `rateSetByHand` when either stretch has it. `delete` and `restore` keep the price, and so does a neighbor that an edit trims or splits.
+  - `move` re-prices at the stretch's start for the new target and clears `rateSetByHand`, but only when the job or project changes. A move that changes only the sub-task keeps the rate, `paid` and the flag.
+  - `setKind` recomputes `paid` from the stored rate and leaves the rate and the flag alone.
+  - `setRate` stores the rate (nil = none), sets `rateSetByHand`, recomputes `paid` and marks the stretch edited. Setting the same rate again on a hand-set stretch changes nothing.
+  - `add` prices like a new stretch, with `source = .manual`, `edited = false` and `rateSetByHand = false`.
 - **Merge.** Allowed only when `first.end == second.start` and target, kind, rate and paid match, and the result stays within one local day. First keeps its ID and takes `second.end`. Second is tombstoned. Otherwise throw `.cannotMerge` with the first problem found.
 - Every changed stretch gets `meta.touch(at: now, by: device)`. User-edited stretches get `edited = true`. A delete sets `meta.deletedAt = now`. `changes` lists the edited stretch first, then the others by start.
 - **ID order.** Call `makeID` first for `ChangeSet.id`, then for each new stretch in the order it is created: the added stretch, then split-off neighbor pieces, then midnight pieces.
@@ -1030,7 +1045,7 @@ Fixture day (`la`, Dec 16): `at("HH:mm")` gives that local time on Dec 16 in Los
   #expect(cs.changes.map(\.after.id) == [s1.id, s2.id])
   #expect(cs.changes[1].after.start == at("10:15") && cs.changes[1].after.edited)
   #expect(cs.notices.map(\.kind) == [.trimmed])
-  #expect(cs.changes[0].after.hourlyRate == 40)                 // times-only edits keep the rate
+  #expect(cs.changes[0].after.hourlyRate == 40)                 // an end-only edit keeps the rate
   #expect(cs.changes[0].diffs == [FieldDiff(field: .end, old: "2026-12-16T18:00:00.000Z", new: "2026-12-16T18:15:00.000Z"),
                                    FieldDiff(field: .edited, old: "false", new: "true")])
 }
