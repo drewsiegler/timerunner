@@ -51,6 +51,13 @@ public enum RunningTimerConflict {
   /// `needsReview`, one that spans the cut ends there and is flagged, and one that ends exactly at
   /// the cut is flagged. The winner's earliest live stretch is flagged. Every changed stretch is
   /// touched at `now` by `device`. These are system changes, so `edited` stays as it was.
+  ///
+  /// The two actions are system actions: the stop is effective at `cut` and the flag at the
+  /// winner's start. Either can be earlier than the `settledThrough` of its session, and that is
+  /// deliberate, because a resolution is the one thing allowed to change settled pieces (D3). A
+  /// caller must not pass them through `TimerEngine.clamp`, which bounds a user's actions to
+  /// `settledThrough`. It would move the stop up to that boundary, and the loser would keep the
+  /// time after the cut.
   public static func resolve(
     _ a: SessionSummary, _ b: SessionSummary, stretches: [Stretch], device: DeviceID,
     timeZoneID: String, now: Date

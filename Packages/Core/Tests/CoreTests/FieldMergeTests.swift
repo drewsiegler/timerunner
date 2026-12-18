@@ -336,7 +336,7 @@ import Core
       ])
   }
 
-  @Test func aValueTheWinnerHadAlreadySeenIsNotLost() throws {
+  @Test func aReplacedValueIsNotLostWhenItsEditStampedTwoFields() throws {
     var (a, b) = twoDevices()
     // A's first edit changes two fields under one stamp, and B receives it.
     a.edit(s1.id, at: at("10:00")) {
@@ -351,7 +351,8 @@ import Core
     let merged = try record(a)
     #expect(merged.value.end == at("10:25"))
     #expect(merged.value.target.jobID == jobB)
-    // B's `end` was A's own earlier edit, which A had seen.
+    // B's `end` was A's own earlier edit. A still holds that edit's stamp on `kind`, so A knows
+    // it had seen the write, and the replaced value is not listed.
     #expect(a.lost.isEmpty && b.lost.isEmpty)
 
     // A real conflict after those syncs is still listed.
@@ -360,6 +361,91 @@ import Core
     SimulatedDevice.sync(&a, &b)
     #expect(a.lost.map(\.value) == ["2026-12-17T11:10:00.000Z"])
     #expect(a.lost.map(\.stamp) == [FieldStamp(at: at("11:00"), device: deviceA)])
+  }
+
+  /// Known limit of `lost`: it can list a write the winner had seen and replaced, when no other
+  /// field of the winner still carries that write's stamp. The entries are candidates for the
+  /// edit history, which the phase 3 Store is to deduplicate. If `lost` ever becomes exact,
+  /// change this test.
+  @Test func knownLimitASeenSingleFieldEditIsStillListedWhenReplaced() throws {
+    var (a, b) = twoDevices()
+    // A edits `end` alone, so no other field carries that stamp, and B receives it.
+    a.edit(s1.id, at: at("10:00")) { $0.end = at("10:15") }
+    SimulatedDevice.sync(&a, &b)
+    #expect(a.lost.isEmpty && b.lost.isEmpty)
+    // B has seen A's 10:15 and replaces it.
+    b.edit(s1.id, at: at("10:05")) { $0.end = at("10:20") }
+    SimulatedDevice.sync(&a, &b)
+    #expect(try record(a).value.end == at("10:20"))
+    // Listed all the same, because nothing in B's copy says B had seen it.
+    #expect(a.lost.map(\.value) == ["2026-12-17T10:15:00.000Z"])
+    #expect(a.lost.map(\.stamp) == [FieldStamp(at: at("10:00"), device: deviceA)])
+    #expect(a.lost == b.lost)
+
+    // The same when the winner has since replaced every field the write changed.
+    var (c, d) = twoDevices()
+    c.edit(s1.id, at: at("11:00")) {
+      $0.end = at("11:15")
+      $0.kind = .breakTime
+    }
+    SimulatedDevice.sync(&c, &d)
+    d.edit(s1.id, at: at("11:05")) {
+      $0.end = at("11:20")
+      $0.kind = .work
+    }
+    SimulatedDevice.sync(&c, &d)
+    let written = FieldStamp(at: at("11:00"), device: deviceA)
+    #expect(c.lost.map(\.field) == [.end, .kind])
+    #expect(c.lost.map(\.stamp) == [written, written])
+  }
+
+  // MARK: Stamp precision
+
+  @Test func stampsThatDifferBelowAMillisecondAreEqual() {
+    let whole = FieldStamp(at: at("09:00"), device: deviceA)
+    let below = FieldStamp(at: at("09:00").addingTimeInterval(0.0004), device: deviceA)
+    #expect(below == whole)  // 0.4 ms rounds down
+    #expect(!(below < whole) && !(whole < below))
+    #expect(Set([whole, below]).count == 1)
+    #expect(below.at == at("09:00"))
+    let above = FieldStamp(at: at("09:00").addingTimeInterval(0.0006), device: deviceA)
+    let nextMillisecond = FieldStamp(at: at("09:00").addingTimeInterval(0.001), device: deviceA)
+    #expect(above == nextMillisecond)  // 0.6 ms rounds up
+    #expect(whole < above)
+  }
+
+  @Test func aDecodedStampIsRoundedToTheMillisecond() throws {
+    struct Raw: Codable {  // the same keys as `FieldStamp`, with the time left as it was
+      var at: Date
+      var device: DeviceID
+    }
+    let json = try JSONEncoder().encode(
+      Raw(at: at("09:00").addingTimeInterval(0.0004), device: deviceA))
+    let decoded = try JSONDecoder().decode(FieldStamp.self, from: json)
+    #expect(decoded == FieldStamp(at: at("09:00"), device: deviceA))
+    #expect(decoded.at == at("09:00"))
+    let again = try JSONDecoder().decode(FieldStamp.self, from: JSONEncoder().encode(decoded))
+    #expect(again == decoded)
+  }
+
+  @Test func aStampRoundedToTheMillisecondIsTheSameWriteAsTheOriginal() throws {
+    // A creates the stretch at 09:00:00.0004. B holds the copy that a store keeping milliseconds
+    // hands back, stamped 09:00:00.000. A stamp is rounded when it is made, so both are one write.
+    var a = SimulatedDevice(id: deviceA)
+    a.create(s1, at: at("09:00").addingTimeInterval(0.0004))
+    let rounded = FieldStamp(at: at("09:00"), device: deviceA)
+    var b = SimulatedDevice(id: deviceB)
+    let stamps = Dictionary(uniqueKeysWithValues: Stretch.Field.allCases.map { ($0, rounded) })
+    b.records[s1.id] = Versioned(value: s1, stamps: stamps)
+    a.edit(s1.id, at: at("10:00")) { $0.end = at("10:30") }
+    b.edit(s1.id, at: at("10:01")) { $0.target.jobID = jobB }
+    SimulatedDevice.sync(&a, &b)
+    let merged = try record(a)
+    #expect(merged.value.end == at("10:30"))
+    #expect(merged.value.target.jobID == jobB)
+    // It is one creation stamp however each side holds it, so neither base value is listed.
+    #expect(a.lost.map(\.field) == [])
+    #expect(b.lost.map(\.field) == [])
   }
 
   // MARK: The Stretch conformance

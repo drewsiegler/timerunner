@@ -3,13 +3,24 @@
 import Foundation
 
 /// When and where a field was last written. Stamps order by time, then by device.
+///
+/// The time is rounded to whole milliseconds (D1), both when a stamp is made and when one is
+/// decoded. So the same write compares equal wherever it was kept, even in a store that keeps only
+/// milliseconds.
 public struct FieldStamp: Hashable, Comparable, Sendable, Codable {
   public var at: Date
   public var device: DeviceID
 
   public init(at: Date, device: DeviceID) {
-    self.at = at
+    self.at = Date(millis: at.millis)
     self.device = device
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      at: try container.decode(Date.self, forKey: .at),
+      device: try container.decode(DeviceID.self, forKey: .device))
   }
 
   public static func < (a: FieldStamp, b: FieldStamp) -> Bool {
@@ -53,6 +64,13 @@ extension Stretch: FieldMergeable {
 
 /// A record plus the stamp of each field's last write. A field with no stamp has never been written,
 /// and loses to any stamp.
+///
+/// The stamps must be kept like this: an edit stamps exactly the fields whose canonical text
+/// (`value(of:)`) it changed, with its own time and device, and leaves every other stamp alone. The
+/// tests' `SimulatedDevice.edit` is a working example. A store that stamped the whole record on
+/// every edit would break two things. A later edit of any field would also carry a newer
+/// `deletedAt` stamp, so it would undo another device's delete. And `FieldMerge.merge` would list
+/// every value that differs in `lost`.
 public struct Versioned<Value: FieldMergeable>: Hashable, Sendable {
   public var value: Value
   public var stamps: [Value.Field: FieldStamp]
@@ -86,14 +104,34 @@ public enum FieldMerge {
   /// - Equal stamps with different values go to the greater canonical text. A missing text sorts
   ///   below any text.
   /// - The merged stamp is the winner's.
-  /// - A value that differs from the winner's goes in `lost`, with the stamp it was written under, in
-  ///   `Field.allCases` order. Two kinds of loser are not listed. One had no stamp: it was never
-  ///   written, so there is nothing to restore. The other was written under a stamp the winning side
-  ///   holds on another field, as with the stamp a record is created with: the winner had seen that
-  ///   write, so its value was superseded rather than overwritten, and an ordinary edit loses nothing.
+  /// - Whatever isn't a `Field`, such as `RecordMeta.modifiedAt` and `modifiedBy`, comes from the
+  ///   side with the newest write. The phase 3 Store re-stamps those after a merge.
   ///
-  /// Whatever isn't a `Field`, such as `RecordMeta.modifiedAt` and `modifiedBy`, comes from the side
-  /// with the newest write. The phase 3 Store re-stamps those after a merge.
+  /// The stamps must follow the contract on `Versioned`: an edit stamps exactly the fields it
+  /// changed. A store that stamps whole records lets a later edit un-delete a stretch, and makes
+  /// `lost` list every value that differs.
+  ///
+  /// `lost` holds candidates for the edit history, in `Field.allCases` order. Each is a value that
+  /// differs from the winner's, with the stamp it was written under. Two kinds are left out: a
+  /// value with no stamp, which was never written, so there is nothing to restore, and a value
+  /// whose stamp the winning side holds on another field, because the winner had seen that write.
+  /// - It never leaves out a write the winner has not seen: leaving one out needs the winner to
+  ///   hold that write's stamp.
+  /// - It can list a write the winner had seen and replaced, when no other field of the winner
+  ///   still carries that write's stamp. That is so when the write changed only that one field,
+  ///   when the winner has since replaced every other field the write changed, when a store stamps
+  ///   whole records, and when the two sides hold the same stamp at different precision
+  ///   (`FieldStamp` rounds to whole milliseconds so that they don't).
+  /// - So the phase 3 Store should treat the entries as candidates, and deduplicate them by
+  ///   (field, stamp, value) against the history it already holds.
+  ///
+  /// Known limit: merging field by field can combine fields that one device edited together with
+  /// another device's edits, into a state no single edit made. Examples are a paid break (one
+  /// device hand-sets a rate while the other turns the stretch into a break), an `end` before the
+  /// `start` (one device moved the start and the other the end), and a sub-task that belongs to a
+  /// different job than the merged `jobID`. That is how the spec reads today (section 6: "the last
+  /// edit wins for each field"), and whether it should change is an open design question for the
+  /// owner. Until it is settled, callers must treat a merged stretch as unvalidated.
   public static func merge<V: FieldMergeable>(
     _ a: Versioned<V>, _ b: Versioned<V>
   ) -> (merged: Versioned<V>, lost: [LostValue<V.Field>]) {
