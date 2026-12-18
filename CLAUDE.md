@@ -12,7 +12,7 @@ This is a new project. Only this file and `docs/` exist so far, so the layout an
 
 - [x] Design approved (2026-12-17)
 - [ ] Phase 0: Setup (Drew does this): app ID, App Store Connect record, public GitHub repo
-- [ ] Phase 1: `Core` engine with tests
+- [x] Phase 1: `Core` engine with tests
 - [ ] Phase 2: iPhone and Mac, on-device only (starts with the Mac activity-sensing spike)
 - [ ] Phase 3: iCloud sync (CKSyncEngine)
 - [ ] Phase 4: Hands-free: App Intents, the 10 App Shortcuts, Live Activity, controls, widgets
@@ -68,8 +68,10 @@ TimeRunner.xcodeproj
 TimeRunner/                # app targets: iOS, watchOS, macOS (share SwiftUI where it makes sense)
 Extensions/                # widgets, Live Activity, controls (iOS, watchOS, macOS)
 Packages/
-  Core/                    # pure Swift: models, time math, Pomodoro/break engine, walk-away rules,
-                           #   pay rules + rate history, sync conflict rules, CSV, summaries
+  Core/                    # pure Swift, built in phase 1: Export (CSV), Model, Pay (rate history,
+                           #   pricing), Reports (totals, ranges), Support (time, money, stable IDs),
+                           #   Sync (field merge, running-timer conflicts), Timer (engine, walk-away and
+                           #   activity rules), Timesheet (edits, undo). Summaries come in phase 6.
   Store/                   # SQLite + migrations, CKSyncEngine sync, edit history, App Group container
   Integrations/            # iCalendar feed fetch/parse, Todoist client
   AppIntentsKit/           # App Intents, App Entities, the AppShortcutsProvider (exactly 10)
@@ -84,7 +86,7 @@ Update this tree to match what Xcode actually creates.
 - **Pass in the clock.** Don't call `Date()` or `Date.now` inside `Core`. Take a clock or a "now" value as a parameter so tests give the same result every time.
 - **One running timer across all devices.** The conflict rules (spec §6) live in `Core` with tests:
   - When two timers start, the later start wins, and both stretches get flagged "needs review."
-  - When the same stretch is edited on two devices, the last edit wins for each field, and the losing values stay in the edit history.
+  - When the same stretch is edited on two devices, the last edit wins for each field, except that job, project, sub-task, work or break, rate, hand-set flag, paid flag and start time win together as one set. If the merged end then isn't after the start, the later device's set and end win and the stretch is flagged "needs review." The losing values stay in the edit history.
   - A delete beats an edit, but the deleted stretch can still be restored.
 - **Make the schema ready for sync from day one,** even before phase 3: UUIDs created on the device where the action happened, soft deletes (tombstones), and modification timestamps.
 - **Watch and iPhone:** WatchConnectivity carries timer state instantly, and iCloud stays the source of truth. Because each change keeps the UUID from its original device, it can arrive by both routes without being duplicated.
@@ -142,6 +144,10 @@ If Xcode's MCP server is connected (`claude mcp add --transport stdio xcode -- x
 - **macOS 26 can show the iPhone's Live Activity in the Mac menu bar.** Make sure that doesn't leave two timers up there.
 - **Todoist:** its sign-in flow (OAuth) needs a client secret that an open-source app can't keep, so use only the user's personal API token (Todoist's unified API v1).
 - **Calendar feeds:** handle RRULE, EXDATE, RECURRENCE-ID overrides, all-day events and TZID/VTIMEZONE. Feeds never log time on their own.
+- **Core on 32-bit watches:** some watches are 32-bit, where `Int` can't hold a timestamp in milliseconds. `Millis` stays `Int64` and is never converted to `Int`.
+- **CSV quoting:** Swift treats `"\r\n"` as one `Character`, and a combining mark fuses with a neighboring comma or quote, so the CSV writer scans Unicode scalars, not characters.
+- **Decimal sums:** `Decimal` addition isn't associative, so reports add in one fixed order (stretches by start, then ID text; a parent adds its children in sorted order). Another order can change the last digits.
+- **`swift test` warnings:** with only the Command Line Tools selected, it prints three harmless `ld` search-path warnings. Ignore them.
 
 ## Keeping this file useful
 
