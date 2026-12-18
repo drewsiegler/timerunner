@@ -455,6 +455,44 @@ import Testing
     #expect(cs2.changes.first?.after.hourlyRate == 50 && cs2.changes.first?.after.paid == true)
   }
 
+  @Test func aBackdatedRatePeriodLeavesASavedStretchAlone() throws {
+    // s1 was saved at $40, when job A's whole rate history was "$40 from the beginning".
+    func period(_ n: Int, from: String?, rate: Decimal, enteredAt: String) -> RatePeriod {
+      RatePeriod(
+        id: testID(n), owner: .job(jobA), effectiveFrom: from.map(iso), hourlyRate: rate,
+        meta: meta(iso(enteredAt)))
+    }
+    // Later the user enters $50 for job A, effective from 08:00 on Dec 16: before s1 started.
+    let history = RateBook([
+      period(1, from: nil, rate: 40, enteredAt: "2026-01-01T00:00:00Z"),
+      period(2, from: "2026-12-16T16:00:00Z", rate: 50, enteredAt: "2026-12-17T19:00:00Z"),
+    ])
+    #expect(history.rate(for: A, at: s1.start) == 50)  // a stretch priced now would earn $50
+
+    // The saved stretch keeps its rate and its amount, and so does a report over it.
+    let saved = s1
+    #expect(saved.hourlyRate == 40 && saved.paid && saved.amount == 40)
+    let report = ReportBuilder.build(
+      range: .day(LocalDate(year: 2026, month: 12, day: 16)), stretches: [saved], sessions: [],
+      names: NameBook())
+    #expect(report.totals.earnings == 40)
+    #expect(Money.csvString(report.totals.earnings) == "40.00")
+
+    // Editing only the end keeps the price. Editing the start re-prices at the new start (D6),
+    // and there the backdated period applies.
+    let editing = EditContext(
+      rates: history, breaksPaid: [jobA: true, jobB: false], lockedFrom: nil, now: now,
+      device: deviceB, makeID: sequentialIDs(from: 101))
+    let endOnly = try Timesheet.apply(
+      .setTimes(id: saved.id, start: saved.start, end: at("10:30")), to: [saved], context: editing)
+    #expect(endOnly.changes.first?.after.hourlyRate == 40)
+    let startMoved = try Timesheet.apply(
+      .setTimes(id: saved.id, start: at("09:15"), end: saved.end), to: [saved], context: editing)
+    let repriced = try #require(startMoved.changes.first?.after)
+    #expect(repriced.hourlyRate == 50 && repriced.paid)
+    #expect(repriced.amount == Decimal(string: "37.5"))  // 45 minutes at $50
+  }
+
   @Test func changingOnlyTheEndKeepsTheRateAcrossARateChange() throws {
     let cs = try Timesheet.apply(
       .setTimes(id: s1.id, start: s1.start, end: at("10:45")), to: day, context: ctx)

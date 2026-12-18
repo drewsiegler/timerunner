@@ -50,6 +50,28 @@ import Testing
     #expect(s.segments.count == 4)
     #expect(s.segments.map(\.isSettled) == [true, true, true, false])
   }
+  @Test(arguments: daylightSavingDays)
+  func workAcrossMidnightOnADaylightSavingDaySplitsAtTheRealMidnight(_ day: DaylightSavingDay)
+    throws
+  {
+    // Job B has Pomodoro off, so work runs as one stretch from `start` to `stop` (UTC instants,
+    // 00:30 local in Los Angeles on both days). The split is at the real local midnight.
+    let first = iso(day.start)
+    let minutes = iso(day.stop).timeIntervalSince(first) / 60
+    let sc = Scenario(t0: first, steps: [step(0, start(B)), step(minutes, stopped)])
+    let snapshot = sc.snapshot(at: minutes + 10)
+    #expect(snapshot.phase == .ended)
+    #expect(sc.segs(snapshot) == day.pieces.map { Seg($0.from, $0.to, w, "B") })
+    let lengths = snapshot.segments.map { piece in
+      piece.end.map { Millis.between(piece.start, $0) }
+    }
+    #expect(lengths == day.pieces.map { Optional($0.millis) })
+    let dates = snapshot.segments.map {
+      LocalTime.date(of: $0.start, in: $0.timeZoneID).description
+    }
+    #expect(dates == day.pieces.map(\.date))
+  }
+
   @Test func nextTransitionTimes() {
     let a = Scenario(steps: [step(0, start(A))])
     #expect(a.minute(a.snapshot(at: 10).nextTransitionAt) == 25)
@@ -125,3 +147,39 @@ import Testing
     #expect(stretch.hourlyRate == 40)
   }
 }
+
+/// A day when the clocks change, and the work that crosses its midnight. The pieces are in
+/// minutes after `start`, with their length in milliseconds and the local date each is counted on.
+struct DaylightSavingDay: Sendable, CustomTestStringConvertible {
+  struct Piece: Sendable {
+    var from: Double
+    var to: Double
+    var millis: Millis
+    var date: String
+  }
+
+  var name: String
+  var start: String
+  var stop: String
+  var pieces: [Piece]
+  var testDescription: String { name }
+}
+
+let daylightSavingDays: [DaylightSavingDay] = [
+  // 2026-11-01 has 25 hours: 00:30 that day to 00:30 the next is 25 hours of work.
+  DaylightSavingDay(
+    name: "the 25-hour day, 2026-11-01", start: "2026-11-01T07:30:00Z",
+    stop: "2026-11-02T08:30:00Z",
+    pieces: [
+      .init(from: 0, to: 1470, millis: 88_200_000, date: "2026-11-01"),
+      .init(from: 1470, to: 1500, millis: 1_800_000, date: "2026-11-02"),
+    ]),
+  // 2026-03-08 has 23 hours: 00:30 that day to 00:30 the next is 23 hours of work.
+  DaylightSavingDay(
+    name: "the 23-hour day, 2026-03-08", start: "2026-03-08T08:30:00Z",
+    stop: "2026-03-09T07:30:00Z",
+    pieces: [
+      .init(from: 0, to: 1350, millis: 81_000_000, date: "2026-03-08"),
+      .init(from: 1350, to: 1380, millis: 1_800_000, date: "2026-03-09"),
+    ]),
+]
