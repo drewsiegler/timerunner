@@ -23,7 +23,9 @@ public struct CSVRow: Hashable, Sendable {
 }
 
 /// Formats stretches as the CSV export (spec §5.7). It only formats: time, pay and the local date
-/// come from `Stretch`, clock text from `LocalTime`, and every number from `Money.csvString`.
+/// come from `Stretch`, clock text from `LocalTime`, and every number from `Money.csvString`. The
+/// report total is rounded once and each CSV row is rounded on its own, so the CSV amount column
+/// can differ from the total by a few cents.
 public enum CSVWriter {
   /// The header line, without its line ending.
   public static let header =

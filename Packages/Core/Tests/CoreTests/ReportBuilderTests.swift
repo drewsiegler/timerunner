@@ -209,6 +209,36 @@ import Testing
     #expect(Money.csvString(report.totals.earnings) == "10.00")
   }
 
+  @Test func aTotalJustUnderAHalfCentRoundsUp() throws {
+    // 480,239 + 480,240 + 480,241 ms at $25 an hour is exactly $10.005. The first and last amounts
+    // repeat for ever and a Decimal keeps 38 digits, so Core's sum is a hair under that:
+    // 10.00499...9. Losing that last digit must not lose the cent: half away from zero is $10.01.
+    let times = [
+      ("2026-12-16T17:00:00.000Z", "2026-12-16T17:08:00.239Z"),
+      ("2026-12-16T17:10:00.000Z", "2026-12-16T17:18:00.240Z"),
+      ("2026-12-16T17:20:00.000Z", "2026-12-16T17:28:00.241Z"),
+    ]
+    let stretches = times.enumerated().map { i, t in
+      stretch(testID(0x300 + i), A, .work, from: t.0, to: t.1, rate: 25, paid: true)
+    }
+    #expect(stretches.map(\.millis) == [480_239, 480_240, 480_241])
+    let report = build(.day(dec16), stretches)
+    let exact = try #require(Decimal(string: "10.005"))
+    #expect(report.totals.earnings < exact)  // the premise: the sum really is a hair under
+    #expect(Money.rounded(report.totals.earnings) == Decimal(string: "10.01"))
+    #expect(Money.csvString(report.totals.earnings) == "10.01")
+
+    // Each CSV row is rounded on its own.
+    let rows = stretches.map {
+      CSVRow(
+        stretch: $0, jobName: "Job A", projectName: nil, subTaskName: nil, todoistTaskID: nil)
+    }
+    let amount = try #require(CSVWriter.header.split(separator: ",").firstIndex(of: "amount"))
+    let lines = CSVWriter.render(rows).split(separator: "\r\n").dropFirst()
+    let cells = lines.map { $0.split(separator: ",", omittingEmptySubsequences: false)[amount] }
+    #expect(cells == ["3.33", "3.34", "3.34"])
+  }
+
   // MARK: Which records count
 
   @Test func rangeUsesLocalDate() {

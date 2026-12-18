@@ -81,8 +81,9 @@ public struct Report: Hashable, Sendable {
 }
 
 /// Builds a report (spec §5.7) from the stretches and sessions it is given. It sorts stretches into
-/// groups and adds them up. It never works out pay: every stretch brings its own `amount`, so a
-/// report and the CSV cannot disagree.
+/// groups and adds them up. It never works out pay: every stretch brings its own `amount`. The
+/// report total is rounded once and each CSV row is rounded on its own, so the CSV amount column
+/// can differ from the total by a few cents.
 public enum ReportBuilder {
   /// A stretch counts if it is not deleted and its `localDate` is in the range. A session counts
   /// its Pomodoros if it is not deleted and its start, in its own time zone, is in the range.
