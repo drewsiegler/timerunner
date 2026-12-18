@@ -434,10 +434,10 @@ import Testing
   }
 
   @Test func knownLimitAnAlreadyCrossedCopyIsNotAbsorbed() {
-    // A merge never leaves a copy that crosses, and no device writes two jobs under one stamp, so
-    // real data never gets here. It shows where the law "merging in a copy that was already merged
-    // in changes nothing" stops: at a copy that already crosses. It pins what the merge does now,
-    // and changes if its rule does.
+    // A merge of copies that don't cross never leaves one that does, and no device writes two jobs
+    // under one stamp, so real data never gets here. It shows where the law "merging in a copy that
+    // was already merged in changes nothing" stops: at a copy that already crosses. It pins what
+    // the merge does now, and changes if its rule does.
     let created = FieldStamp(at: at("09:00"), device: deviceA)
     let shared = FieldStamp(at: at("10:10"), device: deviceC)
     func copy(job: UUID, end: Date, endStamp: FieldStamp) -> Versioned<Stretch> {

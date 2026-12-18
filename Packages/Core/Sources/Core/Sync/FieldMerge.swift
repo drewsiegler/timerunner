@@ -64,9 +64,11 @@ public struct MergeRepair<Value: FieldMergeable>: Sendable {
   /// stamp among them on either side, so the repaired value is newer than every write it replaced.
   public var fields: Set<Value.Field>
   /// The field that tells people the value was repaired, so they can look at it. It must not be one
-  /// of `fields`.
+  /// of `fields`. Nothing checks that, so it is up to whoever writes the repair.
   public var flag: Value.Field
-  /// Raises the flag in a value.
+  /// Raises the flag in a value. The raised flag's canonical text (`value(of:)`) must sort above
+  /// the unraised one's. At an equal stamp the greater text wins, and that is what keeps the flag
+  /// when a copy that lacks it is merged in later.
   public var raiseFlag: @Sendable (inout Value) -> Void
 
   public init(
@@ -188,7 +190,9 @@ public enum FieldMerge {
   /// is a third device's job edit made between the two edits that crossed. Its value is in `lost`.
   ///
   /// Whatever isn't a `Field`, such as `RecordMeta.modifiedAt` and `modifiedBy`, comes from the
-  /// side with the newest write. The phase 3 Store re-stamps those after a merge.
+  /// side with the newest write. Copies that tie on every field text and stamp give the first
+  /// one's, so `merge(x, y)` and `merge(y, x)` can differ in these alone, and the laws below can
+  /// fail in these alone. That is harmless while the phase 3 Store re-stamps them after a merge.
   ///
   /// The stamps must follow the contract on `Versioned`: an edit stamps exactly the fields it
   /// changed. A store that stamps whole records lets a later edit un-delete a stretch or win the
@@ -198,6 +202,9 @@ public enum FieldMerge {
   /// differs from the one the merge kept, with the stamp it was written under. Two kinds are left
   /// out: a value with no stamp, which was never written, so there is nothing to restore, and a
   /// value whose stamp the other side holds on another field, because that side had seen the write.
+  /// A field can be listed more than once, oldest stamp first, when the merge itself set it, as it
+  /// sets the flag of a repair: neither side's value is the one kept, so each side's can be listed.
+  /// Equal entries are listed once.
   /// - It never leaves out a write the other side has not seen: leaving one out needs that side to
   ///   hold the write's stamp.
   /// - It can list a write the other side had seen and replaced, when no other field of that side
@@ -217,8 +224,8 @@ public enum FieldMerge {
   /// edited or reviewed since. So three devices that sync in a ring end equal, though not always
   /// equal to what the other ring order leaves. With four or more devices a chain of syncs can
   /// leave some devices unequal until one more round. The law holds for copies that don't cross,
-  /// and a merge never leaves one that does. A copy that already crosses can break it, and there a
-  /// merge can change what an earlier merge of the same copy left.
+  /// and a merge of copies that don't cross never leaves one that does. A copy that already crosses
+  /// can break it, and there a merge can change what an earlier merge of the same copy left.
   public static func merge<V: FieldMergeable>(
     _ a: Versioned<V>, _ b: Versioned<V>
   ) -> (merged: Versioned<V>, lost: [LostValue<V.Field>]) {
