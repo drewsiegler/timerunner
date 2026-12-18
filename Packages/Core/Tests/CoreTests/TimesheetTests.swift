@@ -461,6 +461,18 @@ import Testing
     }
   }
 
+  @Test func setRateOnAnOverrunStaysUnpaid() throws {
+    // Job A pays its breaks, but an overrun is never paid (spec 5.3), whatever rate is typed.
+    var overrun = s3
+    overrun.kind = .breakOverrun
+    overrun.paid = false
+    let cs = try Timesheet.apply(
+      .setRate(id: overrun.id, hourlyRate: 65), to: [overrun], context: ctx)
+    let rated = try #require(cs.changes.first?.after)
+    #expect(rated.hourlyRate == 65 && rated.rateSetByHand)
+    #expect(!rated.paid && rated.amount == 0)
+  }
+
   @Test func settingTheSameRateChangesNothing() throws {
     var byHand = s1
     byHand.rateSetByHand = true

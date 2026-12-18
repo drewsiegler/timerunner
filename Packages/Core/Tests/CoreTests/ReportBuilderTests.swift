@@ -154,9 +154,10 @@ import Testing
     KindCase(
       label: "overrun", kind: .breakOverrun, paid: false, rate: 60, unpaidBreak: 3_600_000),
     // The report never recomputes pay: whatever the stretch's own amount is goes into earnings.
+    // Spec 5.3: an overrun is never paid, so the amount is 0 even when the stretch says paid.
     KindCase(
-      label: "an overrun marked paid is still an unpaid break, with its amount",
-      kind: .breakOverrun, paid: true, rate: 60, unpaidBreak: 3_600_000, earnings: 60),
+      label: "an overrun marked paid is still an unpaid break, and earns nothing",
+      kind: .breakOverrun, paid: true, rate: 60, unpaidBreak: 3_600_000, earnings: 0),
   ])
   func kindsAreCountedWithoutPayRulesOfTheirOwn(_ c: KindCase) throws {
     let report = build(

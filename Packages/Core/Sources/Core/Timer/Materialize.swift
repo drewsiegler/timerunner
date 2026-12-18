@@ -15,12 +15,15 @@ extension TimerEngine {
 extension Stretch {
   /// A settled segment saved as a stretch: source .timer, not edited, meta created at `now` by `device`.
   /// The stretch keeps the segment's ID, so saving it twice never duplicates it. Nil unless settled and closed.
+  /// An overrun is never paid (spec 5.3), so it is saved unpaid whatever the price says. It keeps the
+  /// price's rate, as every unpaid stretch does.
   public init?(settled segment: Segment, price: Price, now: Date, device: DeviceID) {
     guard segment.isSettled, let end = segment.end else { return nil }
     self.init(
       id: segment.id, sessionID: segment.sessionID, target: segment.target, kind: segment.kind,
-      start: segment.start, end: end, timeZoneID: segment.timeZoneID, paid: price.paid,
-      hourlyRate: price.hourlyRate, source: .timer, edited: false,
-      needsReview: segment.needsReview, meta: .new(at: now, by: device))
+      start: segment.start, end: end, timeZoneID: segment.timeZoneID,
+      paid: segment.kind != .breakOverrun && price.paid, hourlyRate: price.hourlyRate,
+      source: .timer, edited: false, needsReview: segment.needsReview,
+      meta: .new(at: now, by: device))
   }
 }

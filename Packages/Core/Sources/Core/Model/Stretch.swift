@@ -51,9 +51,10 @@ public struct Stretch: Identifiable, Hashable, Sendable, Codable {
 
   public var millis: Millis { Millis.between(start, end) }
 
-  /// Paid with a rate: the unrounded pay. Otherwise 0.
+  /// Paid with a rate: the unrounded pay. Otherwise 0. An overrun is never paid (spec 5.3), so its
+  /// amount is 0 whatever `paid` says.
   public var amount: Decimal {
-    guard paid, let hourlyRate else { return 0 }
+    guard kind != .breakOverrun, paid, let hourlyRate else { return 0 }
     return Money.amount(hourlyRate: hourlyRate, millis: millis)
   }
 

@@ -74,4 +74,45 @@ import Testing
       stretch.id == s.segments[0].id && stretch.source == .timer && !stretch.edited
         && stretch.millis == 1_500_000)
   }
+
+  /// The closed overrun of a session that went five minutes over its break before the user came back.
+  func closedOverrun(_ sc: Scenario) throws -> Segment {
+    try #require(sc.snapshot(at: 40).segments.first { $0.kind == .breakOverrun })
+  }
+
+  @Test func anOverrunIsNeverPaidWhateverThePrice() throws {
+    // Spec 5.3. A price that says paid, from a caller that got it wrong, must not pay an overrun.
+    let sc = Scenario(steps: [step(0, start(A)), step(34, .back)])
+    let overrun = try closedOverrun(sc)
+    let stretch = try #require(
+      Stretch(
+        settled: overrun, price: Price(hourlyRate: 40, paid: true), now: sc.date(40),
+        device: deviceA))
+    #expect(!stretch.paid && stretch.amount == 0)
+    #expect(stretch.hourlyRate == 40 && stretch.millis == 240_000)  // the rate is kept, unpaid
+    // A stretch that arrives marked paid anyway, from synced data, still earns nothing. Work does.
+    var marked = stretch
+    marked.paid = true
+    #expect(marked.amount == 0)
+    marked.kind = .work
+    #expect(marked.amount == Money.amount(hourlyRate: 40, millis: 240_000))
+  }
+
+  @Test func anEngineOverrunIsUnpaidEndToEnd() throws {
+    // Job A pays breaks, at $40 an hour. The engine's overrun goes through Pricing and then
+    // Stretch(settled:), the way phase 2's TimerService will save it.
+    let sc = Scenario(steps: [step(0, start(A)), step(34, .back)])
+    let overrun = try closedOverrun(sc)
+    let book = RateBook([
+      RatePeriod(
+        id: testID(1), owner: .job(jobA), effectiveFrom: nil, hourlyRate: 40, meta: meta(sc.t0))
+    ])
+    let price = Pricing.price(
+      kind: overrun.kind, target: overrun.target, start: overrun.start, rates: book,
+      breaksPaid: true)
+    let stretch = try #require(
+      Stretch(settled: overrun, price: price, now: sc.date(40), device: deviceA))
+    #expect(stretch.kind == .breakOverrun && !stretch.paid && stretch.amount == 0)
+    #expect(stretch.hourlyRate == 40)
+  }
 }
