@@ -3,10 +3,18 @@
 import Foundation
 
 public enum TimerEngine {
+  /// The instants the engine accepts, in seconds since 1970: from 1970-01-01 up to, but not
+  /// including, 10000-01-01 UTC. A NaN is in neither.
+  private static let supportedSeconds: Range<TimeInterval> = 0..<253_402_300_800
+
   /// Replays one session's actions up to `now`. A pure function: the same log gives the same snapshot.
+  /// An action whose `effectiveAt` is outside 1970 up to year 10000 is ignored. It can only be a
+  /// corrupt record, and every device replays the whole log on every snapshot, so one such record
+  /// must not be able to crash them all.
   public static func snapshot(actions: [TimerAction], now: Date) -> TimerSnapshot {
     let ordered =
       actions
+      .filter { supportedSeconds.contains($0.effectiveAt.timeIntervalSince1970) }
       .filter { $0.effectiveAt <= now }
       .sorted {
         ($0.effectiveAt, $0.recordedAt, $0.id.uuidString)
@@ -101,7 +109,8 @@ private struct Replay {
     guard let work = open else { return }
     pomodoros += 1
     close(at: end)
-    let isLong = pomodoros % settings.longBreakEvery == 0
+    // The settings come from the synced start action, so a value below 1 can arrive: it counts as 1.
+    let isLong = pomodoros % max(1, settings.longBreakEvery) == 0
     breakKind = isLong ? .long : .short
     let length = isLong ? settings.longBreak : settings.shortBreak
     breakEnd = end.addingTimeInterval(length)

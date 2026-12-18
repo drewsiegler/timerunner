@@ -11,6 +11,35 @@ import Testing
     #expect(Date(millis: 1_797_440_400_123).millis == 1_797_440_400_123)
     #expect(Millis.between(Date(millis: 0), Date(millis: 1_500_000)) == 1_500_000)
   }
+
+  @Test func aDateOutsideTheMillisecondRangeSaturates() {
+    // A date from a corrupt record must not crash the conversion: it clamps, and NaN counts as 0.
+    #expect(Date(timeIntervalSince1970: 1e300).millis == Millis.max)
+    #expect(Date(timeIntervalSince1970: -1e300).millis == Millis.min)
+    #expect(Date(timeIntervalSince1970: .infinity).millis == Millis.max)
+    #expect(Date(timeIntervalSince1970: -.infinity).millis == Millis.min)
+    #expect(Date(timeIntervalSince1970: .nan).millis == 0)
+    // The ends of the range, and the last dates before them, still convert.
+    #expect(Date(millis: .max).millis == Millis.max)
+    #expect(Date(millis: .min).millis == Millis.min)
+    #expect(Date(millis: 253_402_300_799_999).millis == 253_402_300_799_999)
+    #expect(Date(millis: -62_135_596_800_000).millis == -62_135_596_800_000)
+  }
+
+  @Test func betweenSaturates() {
+    let farPast = Date(millis: .min)
+    let farFuture = Date(millis: .max)
+    #expect(Millis.between(farPast, farFuture) == Millis.max)  // the real length does not fit
+    #expect(Millis.between(farFuture, farPast) == Millis.min)
+    #expect(Millis.between(Date(millis: -1), farFuture) == Millis.max)
+    let huge = Millis.between(
+      Date(timeIntervalSince1970: -1e300), Date(timeIntervalSince1970: 1e300))
+    #expect(huge == Millis.max)
+    #expect(Millis.between(Date(timeIntervalSince1970: .nan), Date(millis: 1_500)) == 1_500)
+    #expect(Millis.between(farFuture, farFuture) == 0)
+    #expect(Millis.between(Date(millis: 1_000), Date(millis: 4_000)) == 3_000)
+    #expect(Millis.between(Date(millis: 4_000), Date(millis: 1_000)) == -3_000)
+  }
 }
 
 @Suite struct MoneyTests {
@@ -85,6 +114,18 @@ import Testing
     #expect(a != StableID.derive(from: base, purpose: .syntheticAction, index: 1_797_440_400_000))
     #expect(StableID.derive(from: base, purpose: .segment, index: 0) != base)
     #expect(Array(a.uuidString)[14] == "8")  // version nibble 8 marks derived IDs
+  }
+
+  @Test func derivingAnIDNeverTraps() throws {
+    // Any index gives some ID, the same one every time, so a bad date can't crash a replay.
+    // IDs for the indexes the engine really uses are pinned by the golden values below.
+    let base = try #require(UUID(uuidString: "E621E1F8-C36C-495A-93FC-0C247A3E6E5F"))
+    let indexes: [Int64] = [-1, Int64.min, Int64.max, (1 << 48) - 1, 1 << 48, 1 << 62]
+    for index in indexes {
+      let id = StableID.derive(from: base, purpose: .segment, index: index)
+      #expect(id == StableID.derive(from: base, purpose: .segment, index: index))
+      #expect(Array(id.uuidString)[14] == "8", "index \(index) lost the version nibble")
+    }
   }
 
   @Test func derivedIDsMatchGoldenValues() throws {

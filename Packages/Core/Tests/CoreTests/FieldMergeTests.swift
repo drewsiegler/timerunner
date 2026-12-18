@@ -407,6 +407,25 @@ import Testing
     #expect(again == decoded)
   }
 
+  @Test func aStampFarInTheFutureDoesNotTrap() throws {
+    // A stamp far outside what a millisecond count can hold clamps instead of crashing, whether it
+    // is made in memory or decoded from a synced record.
+    let far = FieldStamp(at: Date(timeIntervalSince1970: 1e300), device: deviceA)
+    #expect(far.at == Date(millis: .max))
+    #expect(far > FieldStamp(at: at("09:00"), device: deviceA))
+    let past = FieldStamp(at: Date(timeIntervalSince1970: -1e300), device: deviceA)
+    #expect(past.at == Date(millis: .min))
+    #expect(past < FieldStamp(at: at("09:00"), device: deviceA))
+    #expect(
+      FieldStamp(at: Date(timeIntervalSince1970: .nan), device: deviceA).at == Date(millis: 0))
+
+    let json = Data(#"{"at":1e300,"device":"device-A"}"#.utf8)
+    let decoded = try JSONDecoder().decode(FieldStamp.self, from: json)
+    #expect(decoded == far)
+    let negative = Data(#"{"at":-1e300,"device":"device-A"}"#.utf8)
+    #expect(try JSONDecoder().decode(FieldStamp.self, from: negative) == past)
+  }
+
   @Test func aStampRoundedToTheMillisecondIsTheSameWriteAsTheOriginal() throws {
     // A creates the stretch at 09:00:00.0004. B holds the copy that a store keeping milliseconds
     // hands back, stamped 09:00:00.000. A stamp is rounded when it is made, so both are one write.

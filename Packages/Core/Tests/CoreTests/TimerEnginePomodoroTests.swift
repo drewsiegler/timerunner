@@ -153,3 +153,70 @@ let ny = "America/New_York"
   #expect(forward == reversed)
   #expect(forward.target == A)  // the lower id is applied first
 }
+
+// MARK: Synced data the engine must survive
+
+/// One start action at `effectiveAt`, as a corrupt or foreign record might carry it.
+private func startAt(
+  _ effectiveAt: Date, id: Int = 1, settings: PomodoroSettings = .standard
+) -> TimerAction {
+  TimerAction(
+    id: testID(id), sessionID: Scenario.sessionID, effectiveAt: effectiveAt,
+    recordedAt: effectiveAt, deviceID: deviceA, timeZoneID: la,
+    kind: .start(target: A, targetPomodoro: true, sessionPomodoro: true, settings: settings))
+}
+
+@Test func anActionBefore1970IsIgnored() {
+  // The engine derives IDs from instants in milliseconds, which only make sense from 1970 up to
+  // year 10000. One bad record there must not crash every device that replays the log.
+  // `now` is after year 10000, so no action counts as "in the future": only the range can exclude it.
+  let now = Date(timeIntervalSince1970: 3e11)
+  let outside = [
+    Date(timeIntervalSince1970: -5), Date(timeIntervalSince1970: -1e300),
+    Date(timeIntervalSince1970: 253_402_300_800),  // 10000-01-01T00:00:00Z
+    Date(timeIntervalSince1970: 2.9e11), Date(timeIntervalSince1970: 1e300),
+    Date(timeIntervalSince1970: .infinity), Date(timeIntervalSince1970: -.infinity),
+    Date(timeIntervalSince1970: .nan),
+  ]
+  for date in outside {
+    let snapshot = TimerEngine.snapshot(actions: [startAt(date)], now: now)
+    #expect(snapshot == .idle, "an action at \(date.timeIntervalSince1970) was not ignored")
+  }
+
+  // Next to a good action, the bad ones change nothing.
+  let good = startAt(iso("2026-12-16T17:00:00Z"), id: 99)
+  let later = good.effectiveAt.addingTimeInterval(600)
+  let bad = outside.enumerated().map { index, date in startAt(date, id: 100 + index) }
+  let alone = TimerEngine.snapshot(actions: [good], now: later)
+  #expect(alone.phase == .working && alone.segments.count == 1)
+  #expect(TimerEngine.snapshot(actions: bad + [good], now: later) == alone)
+}
+
+@Test(arguments: [0.0, 253_402_300_799])
+func anActionAtEitherEndOfTheSupportedRangeIsApplied(_ seconds: Double) {
+  // 1970-01-01T00:00:00Z and 9999-12-31T23:59:59Z are inside the range.
+  let at = Date(timeIntervalSince1970: seconds)
+  let snapshot = TimerEngine.snapshot(actions: [startAt(at)], now: at.addingTimeInterval(600))
+  #expect(snapshot.phase == .working)
+  #expect(snapshot.segments.map(\.start) == [at])
+}
+
+@Test func longBreakEveryZeroDoesNotCrash() {
+  // The settings travel inside the synced start action, so 0 can arrive from another device. It
+  // acts like 1: every Pomodoro break is a long one, and the timer runs on.
+  var settings = PomodoroSettings.standard
+  settings.longBreakEvery = 0
+  let scenario = Scenario(steps: [
+    step(0, .start(target: A, targetPomodoro: true, sessionPomodoro: true, settings: settings)),
+    step(30, .back), step(60, .back), step(90, .back), step(120, .back),
+  ])
+  let first = scenario.snapshot(at: 27)
+  #expect(first.phase == .onBreak)
+  #expect(first.breakKind == .long)
+  // 25 minutes of work, then a 15 minute long break.
+  #expect(scenario.minute(first.phaseEndsAt) == 40)
+  let later = scenario.snapshot(at: 125)
+  #expect(later.pomodorosCompleted == 4)
+  #expect(later.phase == .working)
+  #expect(later.segments.filter { $0.kind == .work }.count == 5)
+}
