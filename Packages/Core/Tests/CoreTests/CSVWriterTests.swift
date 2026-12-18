@@ -121,6 +121,24 @@ import Testing
     )
   }
 
+  @Test func textGoesOutByteForByte() {
+    // Swift's == treats "e" plus U+0301 as the same string as "é", so comparing Strings can't show
+    // whether the writer changed the text. The bytes can. A decomposed name stays decomposed and a
+    // precomposed one stays precomposed, whether or not the cell is quoted.
+    let decomposed = "Zoe\u{301}"
+    let precomposed = "Zo\u{E9}"
+    let r = row(job: decomposed, project: precomposed, subTask: "\(decomposed), Jr.")
+    let bytes = Data(CSVWriter.render([r]).utf8)
+    // Three cells in a row, each after a comma: "Zoe" and U+0301, then "Zo" and the precomposed é,
+    // then a quoted cell of "Zoe", U+0301 and ", Jr." (it holds a comma, so it gets quotes).
+    let expected: [UInt8] =
+      [0x2C, 0x5A, 0x6F, 0x65, 0xCC, 0x81]
+      + [0x2C, 0x5A, 0x6F, 0xC3, 0xA9]
+      + [0x2C, 0x22, 0x5A, 0x6F, 0x65, 0xCC, 0x81, 0x2C, 0x20, 0x4A, 0x72, 0x2E, 0x22]
+      + [0x2C]
+    #expect(bytes.range(of: Data(expected)) != nil)
+  }
+
   @Test func everyTextColumnGoesThroughTheQuotingRule() {
     let r = row(job: "a,1", project: "b\"2", subTask: "c\n3", todoist: "d,4")
     #expect(
