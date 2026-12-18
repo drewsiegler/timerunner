@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
+import Core
 import Foundation
 import Testing
-
-import Core
 
 @Suite struct CSVWriterTests {
   /// A row for Dec 16, 13:00 to 13:25 in Los Angeles at $40 an hour, unless told otherwise.

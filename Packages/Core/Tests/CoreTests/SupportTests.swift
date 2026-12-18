@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
+import Core
 import Foundation
 import Testing
-
-import Core
 
 @Suite struct MillisTests {
   @Test func roundsToTheNearestMillisecond() {

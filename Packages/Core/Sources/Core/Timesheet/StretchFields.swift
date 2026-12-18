@@ -7,7 +7,8 @@ extension Stretch {
   /// others on its own. `meta.createdAt`, `modifiedAt` and `modifiedBy` are bookkeeping, not
   /// content, so they are not here; `deletedAt` is, because deletion is a field.
   public enum Field: String, CaseIterable, Hashable, Sendable, Codable {
-    case start, end, jobID, projectID, subTaskID, kind, paid, hourlyRate, rateSetByHand, timeZoneID, source,
+    case start, end, jobID, projectID, subTaskID, kind, paid, hourlyRate, rateSetByHand, timeZoneID,
+      source,
       sessionID, edited, needsReview, deletedAt
   }
 

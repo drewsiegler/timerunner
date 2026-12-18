@@ -21,7 +21,8 @@ public enum Money {
   /// The format style's own rounding is to-nearest-even, so it must never be the one that rounds.
   public static func csvString(_ value: Decimal) -> String {
     rounded(value).formatted(
-      .number.precision(.fractionLength(2)).grouping(.never).locale(Locale(identifier: "en_US_POSIX"))
+      .number.precision(.fractionLength(2)).grouping(.never).locale(
+        Locale(identifier: "en_US_POSIX"))
     )
   }
 }

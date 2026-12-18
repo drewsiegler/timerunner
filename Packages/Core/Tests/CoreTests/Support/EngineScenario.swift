@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
+import Core
 import Foundation
 import Testing
-import Core
 
 /// A small DSL for timer-engine tests: steps at minutes after `t0`, checked against expected segments.
 
@@ -13,7 +13,9 @@ struct Step: Sendable {
   var zone: String
 }
 
-func step(_ at: Double, _ kind: TimerAction.Kind, recordedAt: Double? = nil, zone: String = la) -> Step {
+func step(_ at: Double, _ kind: TimerAction.Kind, recordedAt: Double? = nil, zone: String = la)
+  -> Step
+{
   Step(at: at, kind: kind, recordedAt: recordedAt, zone: zone)
 }
 

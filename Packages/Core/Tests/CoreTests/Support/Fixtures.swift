@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
-import Foundation
 import Core
+import Foundation
 import Synchronization
 
 /// Shared test fixtures. Globals here must be `Sendable` (Swift 6 strict concurrency).
@@ -19,7 +19,8 @@ func iso(_ s: String) -> Date {
 func testID(_ n: Int) -> UUID {
   let hex = String(n, radix: 16, uppercase: true)
   let padded = String(repeating: "0", count: max(0, 12 - hex.count)) + hex
-  return UUID(uuidString: "00000000-0000-4000-8000-" + padded) ?? UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+  return UUID(uuidString: "00000000-0000-4000-8000-" + padded)
+    ?? UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 }
 
 let deviceA = DeviceID(rawValue: "device-A")

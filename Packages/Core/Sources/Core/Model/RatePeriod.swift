@@ -5,7 +5,8 @@ import Foundation
 /// An hourly rate that applies from `effectiveFrom` until the next period for the same owner.
 public struct RatePeriod: Identifiable, Hashable, Sendable, Codable {
   public enum Owner: Hashable, Sendable, Codable {
-    case job(UUID), project(UUID)
+    case job(UUID)
+    case project(UUID)
   }
 
   public var id: UUID
@@ -16,7 +17,8 @@ public struct RatePeriod: Identifiable, Hashable, Sendable, Codable {
   public var hourlyRate: Decimal?
   public var meta: RecordMeta
 
-  public init(id: UUID, owner: Owner, effectiveFrom: Date?, hourlyRate: Decimal?, meta: RecordMeta) {
+  public init(id: UUID, owner: Owner, effectiveFrom: Date?, hourlyRate: Decimal?, meta: RecordMeta)
+  {
     self.id = id
     self.owner = owner
     self.effectiveFrom = effectiveFrom

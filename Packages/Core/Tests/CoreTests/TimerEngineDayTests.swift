@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
+import Core
 import Foundation
 import Testing
-import Core
 
 @Suite struct TimerEngineDayTests {
   @Test func workAcrossMidnightSplitsIntoASettledPieceAndAnOpenOne() {
@@ -22,7 +22,8 @@ import Core
   @Test func daylightSavingUsesRealElapsedTime() {
     let spring = Scenario(
       t0: iso("2026-03-08T09:30:00Z"), steps: [step(0, start(B)), step(60, stopped)])
-    #expect(spring.snapshot(at: 61).segments.map { Millis.between($0.start, $0.end!) } == [3_600_000])
+    #expect(
+      spring.snapshot(at: 61).segments.map { Millis.between($0.start, $0.end!) } == [3_600_000])
     let fall = Scenario(
       t0: iso("2026-11-01T07:30:00Z"), steps: [step(0, start(B)), step(120, stopped)])
     #expect(fall.snapshot(at: 121).segments.count == 1)

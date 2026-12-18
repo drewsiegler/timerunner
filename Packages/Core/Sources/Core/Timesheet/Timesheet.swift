@@ -166,7 +166,8 @@ private struct EditSession {
     case .move(let id, let target):
       var stretch = try live(id)
       guard target != stretch.target else { return id }
-      let repriced = target.jobID != stretch.target.jobID || target.projectID != stretch.target.projectID
+      let repriced =
+        target.jobID != stretch.target.jobID || target.projectID != stretch.target.projectID
       stretch.target = target
       if repriced {
         let price = price(kind: stretch.kind, target: target, start: stretch.start)
@@ -293,7 +294,9 @@ private struct EditSession {
 
   // MARK: Pricing
 
-  private func breaksPaid(_ target: WorkTarget) -> Bool { context.breaksPaid[target.jobID] ?? false }
+  private func breaksPaid(_ target: WorkTarget) -> Bool {
+    context.breaksPaid[target.jobID] ?? false
+  }
 
   private func isPaid(kind: Stretch.Kind, hasRate: Bool, target: WorkTarget) -> Bool {
     switch kind {

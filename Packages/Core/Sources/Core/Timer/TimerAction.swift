@@ -26,7 +26,8 @@ public struct TimerAction: Identifiable, Hashable, Sendable, Codable {
   }
 
   public enum Kind: Hashable, Sendable, Codable {
-    case start(target: WorkTarget, targetPomodoro: Bool, sessionPomodoro: Bool, settings: PomodoroSettings)
+    case start(
+      target: WorkTarget, targetPomodoro: Bool, sessionPomodoro: Bool, settings: PomodoroSettings)
     case switchTarget(target: WorkTarget, targetPomodoro: Bool)
     case keepGoing, deferBreakWhileActive, startBreak, takeBreak, back, pause, resume
     case stop(reason: StopReason)
@@ -35,7 +36,11 @@ public struct TimerAction: Identifiable, Hashable, Sendable, Codable {
     case flagNeedsReview
   }
 
-  public enum StopReason: String, Hashable, Sendable, Codable { case user, overrunTimeout, superseded }
+  public enum StopReason: String, Hashable, Sendable, Codable {
+    case user, overrunTimeout, superseded
+  }
 
-  public enum WalkAwayChoice: String, Hashable, Sendable, Codable { case keepAsWork, makeBreak, drop }
+  public enum WalkAwayChoice: String, Hashable, Sendable, Codable {
+    case keepAsWork, makeBreak, drop
+  }
 }

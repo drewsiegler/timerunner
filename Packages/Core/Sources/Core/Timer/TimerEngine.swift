@@ -5,7 +5,8 @@ import Foundation
 public enum TimerEngine {
   /// Replays one session's actions up to `now`. A pure function: the same log gives the same snapshot.
   public static func snapshot(actions: [TimerAction], now: Date) -> TimerSnapshot {
-    let ordered = actions
+    let ordered =
+      actions
       .filter { $0.effectiveAt <= now }
       .sorted {
         ($0.effectiveAt, $0.recordedAt, $0.id.uuidString)
@@ -231,7 +232,7 @@ private struct Replay {
       workEnd = end.addingTimeInterval(settings.keepGoingExtension)
       return true
     case .onBreak:
-      guard (breakKind == .short || breakKind == .long), let end = breakEnd, t < end,
+      guard breakKind == .short || breakKind == .long, let end = breakEnd, t < end,
         let current = open
       else { return back(at: t, zone: zone) }
       pomodoros -= 1

@@ -61,7 +61,8 @@ public struct Stretch: Identifiable, Hashable, Sendable, Codable {
   public var localDate: LocalDate { LocalTime.date(of: start, in: timeZoneID) }
 
   private enum CodingKeys: String, CodingKey {
-    case id, sessionID, target, kind, start, end, timeZoneID, paid, hourlyRate, rateSetByHand, source,
+    case id, sessionID, target, kind, start, end, timeZoneID, paid, hourlyRate, rateSetByHand,
+      source,
       edited, needsReview, meta
   }
 

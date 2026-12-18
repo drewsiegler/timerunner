@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
+import Core
 import Foundation
 import Testing
-import Core
 
 /// Seeded random runs over `FieldMerge.merge`, for what must hold whatever the copies hold. The
 /// runs are fixed by their seeds, so a failure names the run and can be replayed.

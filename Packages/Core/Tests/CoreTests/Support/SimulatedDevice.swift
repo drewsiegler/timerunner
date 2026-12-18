@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
+import Core
 import Foundation
 import Testing
-import Core
 
 /// One device's copy of the stretches, for the sync tests.
 /// Every field carries the stamp of its last write.

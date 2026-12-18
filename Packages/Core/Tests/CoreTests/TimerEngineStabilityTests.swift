@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
+import Core
 import Foundation
 import Testing
-import Core
 
 let stabilityScenarios: [Scenario] =
   (pomodoroCases + switchingCases).map { Scenario(steps: $0.steps) } + [
@@ -36,10 +36,13 @@ let stabilityScenarios: [Scenario] =
 func settledPiecesNeverChange(_ sc: Scenario) throws {
   let actions = sc.actions().map(\.action)
   let last = try #require(actions.last)
-  let final = TimerEngine.snapshot(actions: actions, now: last.recordedAt.addingTimeInterval(86_400))
+  let final = TimerEngine.snapshot(
+    actions: actions, now: last.recordedAt.addingTimeInterval(86_400))
   for k in 1..<actions.count {
     let before = TimerEngine.snapshot(actions: Array(actions[..<k]), now: actions[k].recordedAt)
-    #expect(actions[k].effectiveAt >= (before.settledThrough ?? .distantPast), "scenario breaks the clamp")
+    #expect(
+      actions[k].effectiveAt >= (before.settledThrough ?? .distantPast), "scenario breaks the clamp"
+    )
     for piece in before.segments where piece.isSettled {
       #expect(final.segments.contains(piece), "settled \(piece) changed after action \(k)")
     }

@@ -2,7 +2,9 @@
 // Copyright (c) 2026 Andrew Siegler and TimeRunner contributors
 import Foundation
 
-public enum Phase: String, Hashable, Sendable { case idle, working, onBreak, overrun, paused, ended }
+public enum Phase: String, Hashable, Sendable {
+  case idle, working, onBreak, overrun, paused, ended
+}
 
 public enum BreakKind: String, Hashable, Sendable, Codable { case short, long, manual }
 
