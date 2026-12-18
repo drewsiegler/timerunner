@@ -59,8 +59,9 @@ extension FieldMergeable {
 
 /// How a merge repairs a value that breaks a rule between its fields.
 public struct MergeRepair<Value: FieldMergeable>: Sendable {
-  /// The fields to take together from one side, each with its stamp. The side is the one that wrote
-  /// any of them last, as for linked fields.
+  /// The fields to take together from one side: the one that wrote any of them last, as for linked
+  /// fields. Their values come from that side, but every one of them is stamped with the newest
+  /// stamp among them on either side, so the repaired value is newer than every write it replaced.
   public var fields: Set<Value.Field>
   /// The field that tells people the value was repaired, so they can look at it. It must not be one
   /// of `fields`.
@@ -107,8 +108,8 @@ extension Stretch: FieldMergeable {
   }
 
   /// A stretch whose end is not after its start, compared in whole milliseconds, is repaired by
-  /// taking the linked set and the end together from the side that wrote last, and flagging it
-  /// `needsReview`.
+  /// taking the linked set and the end together from the side that wrote last, stamping them all
+  /// with the newest stamp among them, and flagging it `needsReview`.
   public var mergeRepair: MergeRepair<Stretch>? {
     guard end.millis <= start.millis else { return nil }
     return MergeRepair(fields: Self.linkedFields.union([.end]), flag: .needsReview) {
@@ -171,13 +172,20 @@ public enum FieldMerge {
   ///
   /// If the merged value breaks a rule between its fields (`FieldMergeable.mergeRepair`), the merge
   /// repairs it. For a `Stretch` that is an end that is not after the start, which happens when
-  /// one device moved the start and another moved the end. The repair takes every field it names,
-  /// here the linked set and `end`, together from the side whose newest stamp among them is
-  /// greater, with ties going as above, each with its own stamp. Then it raises the flag,
-  /// `needsReview`. The flag's stamp is the newest of its merged stamp and every stamp among the
-  /// repaired fields on both sides. So it is never older than a write the repair replaced, and at
-  /// an equal stamp "true" beats "false", so merging with a copy that lacks the flag keeps it. A
-  /// copy that already crosses is flagged too, so `merge(a, a) == a` holds for copies that don't.
+  /// one device moved the start and another moved the end. The repair takes the values of every
+  /// field it names, here the linked set and `end`, together from the side whose newest stamp among
+  /// them is greater, with ties going as above. It stamps all of them with the newest stamp among
+  /// them on either side, so the repaired value is newer than every write it replaced. A copy that
+  /// still holds a replaced write can then neither bring it back nor undo a review made since.
+  /// Then it raises the flag, `needsReview`. The flag's stamp is the newest of its merged stamp and
+  /// every stamp among the repaired fields on both sides. So it is never older than a write the
+  /// repair replaced, and at an equal stamp "true" beats "false", so merging with a copy that
+  /// lacks the flag keeps it. A copy that already crosses is flagged too, so `merge(a, a) == a`
+  /// holds for copies that don't.
+  ///
+  /// The cost: a write to a repaired field loses to the repair if it is older than the repair's
+  /// stamp, even when it is newer than the stamp the winning side held on that field. One example
+  /// is a third device's job edit made between the two edits that crossed. Its value is in `lost`.
   ///
   /// Whatever isn't a `Field`, such as `RecordMeta.modifiedAt` and `modifiedBy`, comes from the
   /// side with the newest write. The phase 3 Store re-stamps those after a merge.
@@ -202,10 +210,15 @@ public enum FieldMerge {
   ///
   /// Known limit: the repair looks at two copies at a time, so three copies merged in different
   /// orders can end differently when a crossing is involved. One order can meet a crossing on the
-  /// way and flag the stretch where another never does, or keep a different set. Merging in a copy
-  /// that was already merged in changes nothing, so each order still leaves its devices equal, but
-  /// not always equal to what another order leaves. With no crossing on the way, the order never
-  /// matters.
+  /// way and flag the stretch where another never does, keep a different set, or keep a different
+  /// end. With no crossing on the way, the order never matters.
+  ///
+  /// Merging in a copy that was already merged in changes nothing, also after the value has been
+  /// edited or reviewed since. So three devices that sync in a ring end equal, though not always
+  /// equal to what the other ring order leaves. With four or more devices a chain of syncs can
+  /// leave some devices unequal until one more round. The law holds for copies that don't cross,
+  /// and a merge never leaves one that does. A copy that already crosses can break it, and there a
+  /// merge can change what an earlier merge of the same copy left.
   public static func merge<V: FieldMergeable>(
     _ a: Versioned<V>, _ b: Versioned<V>
   ) -> (merged: Versioned<V>, lost: [LostValue<V.Field>]) {
@@ -228,11 +241,15 @@ public enum FieldMerge {
     if let repair = merged.value.mergeRepair {
       let repaired = fields.filter { repair.fields.contains($0) }
       let repairedSide = winningSide(of: repaired, a, b, whenEqual: base)
-      let stamps = [merged.stamps[repair.flag]] + repaired.flatMap { [a.stamps[$0], b.stamps[$0]] }
+      let written = repaired.flatMap { [a.stamps[$0], b.stamps[$0]] }.compactMap { $0 }
+      let flagStamp = (written + [merged.stamps[repair.flag]].compactMap { $0 }).max()
       for field in repaired { suppliers[field] = repairedSide }
       merged = assemble(a, b, base: base, suppliers: suppliers)
+      // The values are the winner's, but every one of them is stamped with the newest stamp among
+      // them on either side, so the repaired value outranks every write it replaced.
+      for field in repaired { merged.stamps[field] = written.max() }
       repair.raiseFlag(&merged.value)
-      merged.stamps[repair.flag] = stamps.compactMap { $0 }.max()
+      merged.stamps[repair.flag] = flagStamp
     }
     return (merged, lostValues(merged, a, b))
   }

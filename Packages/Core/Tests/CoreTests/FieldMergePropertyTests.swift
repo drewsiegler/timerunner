@@ -21,7 +21,7 @@ import Core
       let y = randomCopy(&rng)
       let found = problems(x, y)
       if !found.isEmpty { failures.append(report("pair \(run)", found, x, y)) }
-      if repaired(FieldMerge.merge(x, y).merged, x, y) { repairs += 1 }
+      if crosses(x, y) { repairs += 1 }
     }
     #expect(failures.isEmpty, Comment(rawValue: failures.prefix(3).joined(separator: "\n")))
     #expect(repairs >= 50, "the runs include crossings: \(repairs)")
@@ -36,7 +36,7 @@ import Core
       for (x, y) in [(copies[0], copies[1]), (copies[1], copies[2]), (copies[0], copies[2])] {
         let found = problems(x, y)
         if !found.isEmpty { failures.append(report("device pair \(run)", found, x, y)) }
-        if repaired(FieldMerge.merge(x, y).merged, x, y) { repairs += 1 }
+        if crosses(x, y) { repairs += 1 }
       }
     }
     #expect(failures.isEmpty, Comment(rawValue: failures.prefix(3).joined(separator: "\n")))
@@ -69,6 +69,63 @@ import Core
     }
     #expect(failures.isEmpty, Comment(rawValue: failures.prefix(3).joined(separator: "\n")))
     #expect(crossings >= 25, "the runs include crossings: \(crossings)")
+  }
+
+  @Test func aFurtherEditAfterAMergeIsAheadOfBothCopies() {
+    var rng = SplitMix64(seed: 0x11AA_0003)
+    var failures: [String] = []
+    var repairs = 0
+    var edits = 0
+    for run in 0..<1_000 {
+      let copies = deviceCopies(&rng)
+      for (a, b) in [(copies[0], copies[1]), (copies[1], copies[2]), (copies[0], copies[2])] {
+        let merged = FieldMerge.merge(a, b).merged
+        // A device that holds the merge edits it, consistently and later than every write so far.
+        var device = SimulatedDevice(id: deviceA)
+        device.records[merged.value.id] = merged
+        device.edit(merged.value.id, at: clock("12:00")) { mutate(&$0, &rng) }
+        guard let edited = device.records[merged.value.id] else { continue }
+        if crosses(a, b) { repairs += 1 }
+        if edited != merged { edits += 1 }
+        // Neither copy it came from can take anything back from the edited one, in either order.
+        for copy in [a, b] {
+          for (x, y) in [(edited, copy), (copy, edited)]
+          where FieldMerge.merge(x, y).merged != edited {
+            let found = ["a copy that the merge absorbed changed what was edited after it"]
+            failures.append(report("history \(run)", found, a, b, merged, edited))
+          }
+        }
+      }
+    }
+    #expect(failures.isEmpty, Comment(rawValue: failures.prefix(3).joined(separator: "\n")))
+    #expect(repairs >= 30, "the runs include repaired merges: \(repairs)")
+    #expect(edits >= 1_500, "the runs include edits that changed something: \(edits)")
+  }
+
+  @Test func fourCopiesInAChainEndEqualAfterOneMoreRound() {
+    var rng = SplitMix64(seed: 0x4C0B_1E57)
+    var failures: [String] = []
+    var behind = 0
+    for run in 0..<300 {
+      var copies = (0..<4).map { _ in randomCopy(&rng, flagged: false) }
+      let original = copies
+      func sync(_ i: Int, _ j: Int) {
+        let merged = FieldMerge.merge(copies[i], copies[j]).merged
+        copies[i] = merged
+        copies[j] = merged
+      }
+      func equal() -> Bool { copies.dropFirst().allSatisfy { $0 == copies[0] } }
+      let chain = [(0, 1), (1, 2), (2, 3), (3, 0)]
+      for (i, j) in chain { sync(i, j) }
+      if !equal() { behind += 1 }
+      for (i, j) in chain { sync(i, j) }
+      if !equal() {
+        failures.append(report("chain \(run)", ["still unequal after two rounds"], original))
+      }
+    }
+    #expect(failures.isEmpty, Comment(rawValue: failures.prefix(3).joined(separator: "\n")))
+    // One pass of the chain leaves the second copy behind, as it would for any merge.
+    #expect(behind >= 100, "the first round leaves devices unequal: \(behind)")
   }
 }
 
@@ -109,13 +166,27 @@ private func newerWrite(
   }
 }
 
-/// True when the merge repaired a crossing: it did not leave `end` and the flag as their newer
-/// writes would have them. A repair that happens to leave them so can't be told from a plain merge.
-private func repaired(
-  _ merged: Versioned<Stretch>, _ x: Versioned<Stretch>, _ y: Versioned<Stretch>
-) -> Bool {
-  !sameField(.end, merged, newerWrite(.end, x, y))
-    || !sameField(.needsReview, merged, newerWrite(.needsReview, x, y))
+/// `p > q`, where nil is below everything.
+private func isAbove<T: Comparable>(_ p: T?, _ q: T?) -> Bool {
+  switch (p, q) {
+  case (let p?, let q?): p > q
+  case (_?, nil): true
+  case (nil, _): false
+  }
+}
+
+/// True when merging `x` and `y` without a repair would leave the end at or before the start: the
+/// linked fields come from the copy that wrote one of them last, and the end from its newer write.
+private func crosses(_ x: Versioned<Stretch>, _ y: Versioned<Stretch>) -> Bool {
+  let newestX = linked.compactMap { x.stamps[$0] }.max()
+  let newestY = linked.compactMap { y.stamps[$0] }.max()
+  var setFromX = isAbove(newestX, newestY)
+  if newestX == newestY {  // equal newest stamps: the first linked field whose texts differ decides
+    let texts = linked.map { ($0, x.value.value(of: $0), y.value.value(of: $0)) }
+    setFromX = texts.first { $0.1 != $0.2 }.map { isAbove($0.1, $0.2) } ?? true
+  }
+  let start = (setFromX ? x : y).value.start
+  return newerWrite(.end, x, y).value.end.millis <= start.millis
 }
 
 /// Everything wrong with merging `x` and `y`, as sentences. Both copies must be consistent.
@@ -144,29 +215,52 @@ private func problems(_ x: Versioned<Stretch>, _ y: Versioned<Stretch>) -> [Stri
   // A merge of two stretches is a stretch.
   if !isConsistent(merged) { found.append("the merged end is not after the start") }
 
-  // The linked fields, values and stamps, all come from one side.
-  let setFromX = linked.allSatisfy { sameField($0, merged, x) }
-  let setFromY = linked.allSatisfy { sameField($0, merged, y) }
-  if !setFromX && !setFromY { found.append("the linked fields mix the two copies") }
-
-  // Every other field goes to its newer write, except `end` and the flag, which a repair sets.
+  // Every field but the linked ones, `end` and the flag goes to its newer write.
   for field in Stretch.Field.allCases
   where !linked.contains(field) && field != .end && field != .needsReview {
     if !sameField(field, merged, newerWrite(field, x, y)) {
       found.append("\(field) did not go to its newer write")
     }
   }
-  // A repair took the whole set and the end from a single side, and flagged the stretch.
-  if repaired(merged, x, y) {
+
+  if crosses(x, y) {
+    // A repair takes the set and the end from a single side, stamps every one of them with the
+    // newest stamp among them on either side, and flags the stretch, with a stamp as new.
     let repairFields = linked + [.end]
-    let fromX = repairFields.allSatisfy { sameField($0, merged, x) }
-    let fromY = repairFields.allSatisfy { sameField($0, merged, y) }
+    let fromX = repairFields.allSatisfy { merged.value.value(of: $0) == x.value.value(of: $0) }
+    let fromY = repairFields.allSatisfy { merged.value.value(of: $0) == y.value.value(of: $0) }
     if !fromX && !fromY { found.append("a repair mixes the two copies") }
-    if !merged.value.needsReview { found.append("a repair did not flag the stretch") }
     let newest = repairFields.flatMap { [x.stamps[$0], y.stamps[$0]] }.compactMap { $0 }.max()
+    for field in repairFields where merged.stamps[field] != newest {
+      found.append("\(field) was not stamped with the newest stamp among the repaired fields")
+    }
+    if !merged.value.needsReview { found.append("a repair did not flag the stretch") }
     if let newest, let flag = merged.stamps[.needsReview], flag < newest {
       found.append("the flag is older than a write it repaired")
     }
+  } else {
+    // Otherwise the linked fields, values and stamps, all come from one side, and `end` and the
+    // flag go to their newer writes like the rest.
+    let setFromX = linked.allSatisfy { sameField($0, merged, x) }
+    let setFromY = linked.allSatisfy { sameField($0, merged, y) }
+    if !setFromX && !setFromY { found.append("the linked fields mix the two copies") }
+    for field in [Stretch.Field.end, .needsReview]
+    where !sameField(field, merged, newerWrite(field, x, y)) {
+      found.append("\(field) did not go to its newer write")
+    }
+  }
+
+  // No stamp gets older through a merge. A linked field keeps the stamp of the side that wins the
+  // set, which can be older than the other side's stamp on that one field, so for the set it is
+  // the newest stamp that never gets older.
+  for field in Stretch.Field.allCases where !linked.contains(field) {
+    for copy in [x, y] where isAbove(copy.stamps[field], merged.stamps[field]) {
+      found.append("the stamp of \(field) got older")
+    }
+  }
+  let newestSet = linked.compactMap { merged.stamps[$0] }.max()
+  for copy in [x, y] where isAbove(linked.compactMap { copy.stamps[$0] }.max(), newestSet) {
+    found.append("the newest stamp among the linked fields got older")
   }
 
   // Everything in `lost` was written by one side and is not what the merge kept, in field order.

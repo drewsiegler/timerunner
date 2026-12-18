@@ -628,10 +628,12 @@ import Core
     #expect(merged.value.start == at("08:40"))
     #expect(merged.value.end == at("09:00"))
     #expect(merged.value.needsReview)
-    #expect(merged.stamps[.start] == FieldStamp(at: at("10:05"), device: deviceB))
-    #expect(merged.stamps[.end] == FieldStamp(at: at("09:00"), device: deviceA))
-    // The flag is as new as the newest write among the set and the end, on either side.
-    #expect(merged.stamps[.needsReview] == FieldStamp(at: at("10:05"), device: deviceB))
+    // Every field the repair took is stamped with the newest stamp among them, B's start edit, so
+    // the repaired stretch outranks what it replaced. The flag is as new. The rest is untouched.
+    let newest = FieldStamp(at: at("10:05"), device: deviceB)
+    for field in Self.linkedFields + [.end] { #expect(merged.stamps[field] == newest, "\(field)") }
+    #expect(merged.stamps[.needsReview] == newest)
+    #expect(merged.stamps[.timeZoneID] == FieldStamp(at: at("09:00"), device: deviceA))
     // A's end is in the history. A's start was the old value B had replaced, so it is not.
     let loss = LostValue<Stretch.Field>(
       field: .end, value: "2026-12-17T08:20:00.000Z",
@@ -895,6 +897,177 @@ import Core
     #expect(two.value.start == at("08:00"))
   }
 
+  // MARK: A repaired stretch outranks what it replaced
+
+  /// B moves the start to 08:40 at 10:05, and A, offline, ends the stretch at 08:20 at 10:07. A
+  /// then pulls B's copy. The two cross, so the repair keeps A's set and end and sets B's start
+  /// aside. B's own copy is returned too, as it stays until B syncs.
+  private func repairedOnA() throws -> (a: SimulatedDevice, staleB: Versioned<Stretch>) {
+    var (a, b) = twoDevices()
+    b.edit(s1.id, at: at("10:05")) { $0.start = at("08:40") }
+    a.edit(s1.id, at: at("10:07")) { $0.end = at("08:20") }
+    let staleB = try record(b)
+    SimulatedDevice.sync(&a, &b)  // A pulls B's copy. `staleB` is what B itself still holds.
+    return (a, staleB)
+  }
+
+  private var setAside: LostValue<Stretch.Field> {
+    LostValue(
+      field: .start, value: "2026-12-17T08:40:00.000Z",
+      stamp: FieldStamp(at: at("10:05"), device: deviceB))
+  }
+
+  @Test func aStaleCopyCannotBringBackAReplacedEdit() throws {
+    let repaired = try repairedOnA()
+    var a = repaired.a
+    let staleB = repaired.staleB
+    #expect(try record(a).value.start == at("08:00"))
+    #expect(try record(a).value.end == at("08:20"))
+    #expect(try record(a).value.needsReview)
+    #expect(a.lost == [setAside])
+    // At 10:30 the user sets the end to 08:50 and reviews it.
+    a.edit(s1.id, at: at("10:30")) {
+      $0.end = at("08:50")
+      $0.needsReview = false
+    }
+    let fromA = try record(a)
+    // B's stale copy still holds the start edit. It can't bring it back, whichever comes first.
+    for (x, y) in [(fromA, staleB), (staleB, fromA)] {
+      let result = FieldMerge.merge(x, y)
+      #expect(result.merged == fromA)
+      #expect(result.merged.value.start == at("08:00"))
+      #expect(result.merged.value.end == at("08:50"))
+      #expect(!result.merged.value.needsReview)
+      #expect(result.lost == [setAside])
+    }
+  }
+
+  @Test func aStaleCopyCannotUndoAReviewOfARepairedStretch() throws {
+    var (a, b, c) = threeDevices()
+    a.edit(s1.id, at: at("10:07")) { $0.end = at("08:20") }
+    b.edit(s1.id, at: at("10:05")) { $0.start = at("08:40") }
+    SimulatedDevice.sync(&b, &c)  // C gets B's copy and goes offline
+    SimulatedDevice.sync(&a, &b)  // A's set and end win, flagged
+    #expect(try record(a).value.needsReview)
+    a.edit(s1.id, at: at("10:20")) { $0.needsReview = false }  // the user reviews
+    let reviewed = try record(a)
+    let stale = try record(c)
+    // C's copy holds B's edit, which the repair set aside. It changes neither value nor review.
+    for (x, y) in [(reviewed, stale), (stale, reviewed)] {
+      #expect(FieldMerge.merge(x, y).merged == reviewed)
+    }
+  }
+
+  @Test func theOtherDevicesCopyCannotUndoWhatTheUserDidToARepairedStretch() throws {
+    // After the repair the user only reviews it, or also fixes the rate, a field of the set.
+    let changes: [(name: String, change: (inout Stretch) -> Void)] = [
+      ("a review", { $0.needsReview = false }),
+      (
+        "a new end, a rate and a review",
+        {
+          $0.end = at("08:50")
+          $0.hourlyRate = 55
+          $0.needsReview = false
+        }
+      ),
+    ]
+    for (name, change) in changes {
+      let repaired = try repairedOnA()
+      var a = repaired.a
+      a.edit(s1.id, at: at("10:30"), change)
+      let fromA = try record(a)
+      for (x, y) in [(fromA, repaired.staleB), (repaired.staleB, fromA)] {
+        let merged = FieldMerge.merge(x, y).merged
+        #expect(merged == fromA, "\(name)")
+        #expect(merged.value.start == at("08:00"), "\(name)")
+      }
+    }
+  }
+
+  @Test func aSetEditOlderThanTheRepairLosesToIt() throws {
+    // This pins a cost of the rule: the repaired set is as new as the newest write it replaced,
+    // 10:07, so a third device's job edit at 10:06 loses to it, and the history keeps it.
+    var (a, b, c) = threeDevices()
+    a.edit(s1.id, at: at("10:07")) { $0.end = at("08:20") }
+    b.edit(s1.id, at: at("10:05")) { $0.start = at("08:40") }
+    c.edit(s1.id, at: at("10:06")) { $0.target.jobID = jobB }
+    SimulatedDevice.sync(&a, &b)
+    let repaired = try record(a)
+    let fromC = try record(c)
+    let loss = LostValue<Stretch.Field>(
+      field: .jobID, value: jobB.uuidString, stamp: FieldStamp(at: at("10:06"), device: deviceC))
+    for (x, y) in [(repaired, fromC), (fromC, repaired)] {
+      let result = FieldMerge.merge(x, y)
+      #expect(result.merged == repaired)
+      #expect(result.merged.value.target.jobID == jobA)
+      #expect(result.lost == [loss])
+    }
+  }
+
+  @Test func repairedFieldsAreStampedWithTheNewestWriteTheyReplace() throws {
+    // Both devices write at 10:05, so the device decides which stamp is newer: B's.
+    let newest = FieldStamp(at: at("10:05"), device: deviceB)
+    let edits: [((inout Stretch) -> Void, (inout Stretch) -> Void)] = [
+      ({ $0.start = at("08:40") }, { $0.end = at("08:20") }),
+      ({ $0.end = at("08:20") }, { $0.start = at("08:40") }),
+    ]
+    for (editA, editB) in edits {
+      var (a, b) = twoDevices()
+      a.edit(s1.id, at: at("10:05"), editA)
+      b.edit(s1.id, at: at("10:05"), editB)
+      let fromA = try record(a)
+      let fromB = try record(b)
+      for (x, y) in [(fromA, fromB), (fromB, fromA)] {
+        let merged = FieldMerge.merge(x, y).merged
+        // B's stamp is the newest, so B's side wins the set and the end, and all get that stamp.
+        #expect(merged.value.needsReview)
+        for field in Self.linkedFields + [.end] {
+          #expect(merged.stamps[field] == newest, "\(field)")
+        }
+        #expect(merged.stamps[.needsReview] == newest)
+        #expect(merged.stamps[.timeZoneID] == FieldStamp(at: at("09:00"), device: deviceA))
+      }
+    }
+  }
+
+  @Test func knownLimitAnAlreadyCrossedCopyIsNotAbsorbed() {
+    // A merge never leaves a copy that crosses, and no device writes two jobs under one stamp, so
+    // real data never gets here. It shows where the law "merging in a copy that was already merged
+    // in changes nothing" stops: at a copy that already crosses. It pins what the merge does now,
+    // and changes if its rule does.
+    let created = FieldStamp(at: at("09:00"), device: deviceA)
+    let shared = FieldStamp(at: at("10:10"), device: deviceC)
+    func copy(job: UUID, end: Date, endStamp: FieldStamp) -> Versioned<Stretch> {
+      var value = s1
+      value.target.jobID = job
+      value.end = end
+      var stamps = Dictionary(uniqueKeysWithValues: Stretch.Field.allCases.map { ($0, created) })
+      stamps[.jobID] = shared
+      stamps[.end] = endStamp
+      return Versioned(value: value, stamps: stamps)
+    }
+    let crossed = copy(job: jobB, end: at("07:50"), endStamp: shared)  // ends before it starts
+    let other = copy(job: jobA, end: at("09:00"), endStamp: created)
+    #expect(!crossed.value.needsReview)
+
+    // The merge is still symmetric, and it flags the copy even when merged with itself.
+    let merged = FieldMerge.merge(crossed, other).merged
+    #expect(FieldMerge.merge(other, crossed).merged == merged)
+    #expect(merged.value.target.jobID == jobA)
+    #expect(merged.value.end == at("09:00"))
+    #expect(merged.value.needsReview)
+    let twin = FieldMerge.merge(crossed, crossed).merged
+    #expect(twin.value.needsReview)
+    #expect(twin != crossed)
+
+    // The repair took the other copy's values, but merging the crossed copy in again takes its
+    // job back, because their stamps tie. So the merge does not absorb the copy it merged.
+    let again = FieldMerge.merge(merged, crossed).merged
+    #expect(again != merged)
+    #expect(again.value.target.jobID == jobB)
+    #expect(again.value.end == at("09:00"))
+  }
+
   // MARK: Stamp precision
 
   @Test func stampsThatDifferBelowAMillisecondAreEqual() {
@@ -1053,10 +1226,11 @@ import Core
       stamps: [.low: late, .high: base, .label: late, .checked: base])
     for (p, q) in [(x, y), (y, x)] {
       let result = FieldMerge.merge(p, q)
-      // The later side's `low` and `label` and its `high`, flagged as new as the newest write.
+      // The later side's `low` and `label` and its `high`, all stamped with the newest stamp among
+      // them, and flagged as new.
       #expect(result.merged.value == Span(low: 6, high: 9, label: "b", checked: true))
       #expect(
-        result.merged.stamps == [.low: late, .high: base, .label: late, .checked: late])
+        result.merged.stamps == [.low: late, .high: late, .label: late, .checked: late])
       #expect(result.lost == [LostValue<Span.Field>(field: .high, value: "4", stamp: early)])
     }
   }
