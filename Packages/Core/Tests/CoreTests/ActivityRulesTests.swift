@@ -18,7 +18,8 @@ import Testing
   @Test func noDeferAfter45SecondsQuietOrWhenLate() {
     #expect(
       decide(sc.snapshot(at: 25 + 1.0 / 60), input: 25 - 45.0 / 60, now: 25 + 1.0 / 60) == nil)
-    #expect(decide(sc.snapshot(at: 27), input: 25.5, now: 27) == nil)  // evaluated 2 min late (Mac was asleep)
+    // evaluated 2 min late (Mac was asleep)
+    #expect(decide(sc.snapshot(at: 27), input: 25.5, now: 27) == nil)
   }
   @Test func deferredBreakStartsAfterA60SecondPauseBackdated() {
     let deferred = Scenario(steps: [
@@ -75,7 +76,8 @@ import Testing
     ])
     #expect(decide(deferred.snapshot(at: 40), input: 39.5, now: 40) == nil)
     let idle = Scenario(steps: [step(0, start(B)), step(20, .markIdle, recordedAt: 30)])
-    #expect(decide(idle.snapshot(at: 50), input: 20, now: 50) == nil)  // still away: no second range
+    // still away: no second range
+    #expect(decide(idle.snapshot(at: 50), input: 20, now: 50) == nil)
     #expect(decide(idle.snapshot(at: 50), input: 10, now: 50) == nil)
   }
   @Test func noOverrunEndFromInputBeforeTheOverrunOrWhilePaused() {

@@ -375,7 +375,8 @@ private struct Replay {
       }
       open = Open(kind: .work, target: target, start: t, timeZoneID: zone)
       if breakDue != nil {
-        suspendIfRhythmOff()  // R18: a due break survives a pause unless the target turned the rhythm off
+        // R18: a due break survives a pause unless the target turned the rhythm off
+        suspendIfRhythmOff()
       } else if rhythmOn {
         workEnd = t.addingTimeInterval(suspendedRemaining ?? settings.work)
         suspendedRemaining = nil
@@ -498,7 +499,8 @@ private struct Replay {
   }
 
   private func segment(_ s: Open, end: Date?) -> Segment {
-    let session = sessionID ?? UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))  // a segment only exists after a start
+    // a segment only exists after a start
+    let session = sessionID ?? UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     return Segment(
       id: StableID.derive(from: session, purpose: .segment, index: s.start.millis),
       sessionID: session,

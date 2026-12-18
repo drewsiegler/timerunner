@@ -28,8 +28,15 @@ let deviceB = DeviceID(rawValue: "device-B")
 let jobA = testID(0xA)
 let jobB = testID(0xB)
 let projectX = testID(0xF1)
+
+// The three targets most tests use: `A` is job A, `AX` is job A with project X, `B` is job B. The
+// short capitalised names are deliberate (they read like the spec's "Job A" and "Job B"), so the
+// lint rule that asks for lowerCamelCase is switched off for these three.
+// swift-format-ignore: AlwaysUseLowerCamelCase
 let A = WorkTarget(jobID: jobA)
+// swift-format-ignore: AlwaysUseLowerCamelCase
 let AX = WorkTarget(jobID: jobA, projectID: projectX)
+// swift-format-ignore: AlwaysUseLowerCamelCase
 let B = WorkTarget(jobID: jobB)
 
 func meta(_ at: Date, by: DeviceID = deviceA) -> RecordMeta { RecordMeta.new(at: at, by: by) }

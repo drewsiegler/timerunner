@@ -40,6 +40,8 @@ import Testing
   @Test func projectOverridesComeAndGo() {
     #expect(book.rate(for: AX, at: iso("2026-12-11T00:00:00Z")) == 60)
     #expect(book.rate(for: AX, at: iso("2026-12-13T00:00:00Z")) == 50)
+    // Named like `AX` in Fixtures.swift: job A with project Y.
+    // swift-format-ignore: AlwaysUseLowerCamelCase
     let AY = WorkTarget(jobID: jobA, projectID: projectY)
     #expect(book.rate(for: AY, at: iso("2026-12-13T00:00:00Z")) == 50)
     #expect(book.rate(for: AY, at: iso("2026-12-15T00:00:00Z")) == 70)
@@ -49,7 +51,8 @@ import Testing
     #expect(book.rate(for: B, at: iso("2026-12-16T00:00:00Z")) == nil)
     #expect(book.rate(for: WorkTarget(jobID: jobC), at: iso("2026-12-16T00:00:00Z")) == nil)
     #expect(book.rate(for: WorkTarget(jobID: jobD), at: iso("2026-12-16T00:00:00Z")) == 12)
-    #expect(book.rate(for: WorkTarget(jobID: jobE), at: iso("2026-12-16T21:00:00Z")) == 30)  // Review Focus 4
+    // Review Focus 4
+    #expect(book.rate(for: WorkTarget(jobID: jobE), at: iso("2026-12-16T21:00:00Z")) == 30)
     #expect(book.rate(for: WorkTarget(jobID: jobE), at: iso("2027-01-01T08:00:00Z")) == 35)
   }
 

@@ -84,7 +84,8 @@ let walkAwayCases: [EngineCase] = [
       == DateInterval(
         start: pending.t0.addingTimeInterval(1200), end: pending.t0.addingTimeInterval(2700)))
   #expect(s.segments.map(\.isSettled) == [true, false, false])
-  #expect(s.lockedFrom == pending.t0.addingTimeInterval(1200))  // no hand-made stretch can land in the open question
+  // no hand-made stretch can land in the open question
+  #expect(s.lockedFrom == pending.t0.addingTimeInterval(1200))
   let ended = Scenario(steps: awaySteps + [step(50, stopped)]).snapshot(at: 51)
   #expect(ended.segments.map(\.needsReview) == [false, true, false])
   #expect(ended.pendingWalkAway == nil)
