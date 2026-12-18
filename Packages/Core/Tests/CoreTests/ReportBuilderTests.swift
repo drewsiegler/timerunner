@@ -507,6 +507,20 @@ import Testing
     }
   }
 
+  @Test func stretchesThatStartTogetherAreAddedInIDOrder() {
+    // The addition order is by start, then by ID text. Two stretches with the same start are the
+    // only way to test the second half, and real stretches never overlap, so these are made up.
+    // Decimal addition is not associative, and these three amounts do not add up the same in both
+    // orders, so a tie left to the input order shows in the totals.
+    let s = piece(1, AX, from: "08:00", to: "09:00")
+    let a = piece(2, AX, from: "10:00", to: "10:05")
+    let b = piece(3, AX, from: "10:00", to: "10:10")
+    let sab = build(.day(dec16), [s, a, b])
+    let sba = build(.day(dec16), [s, b, a])
+    #expect(sab == sba)
+    #expect(sab.totals.workMillis == 4_500_000)  // 60 + 5 + 10 minutes
+  }
+
   // MARK: Ranges
 
   @Test func ranges() {
