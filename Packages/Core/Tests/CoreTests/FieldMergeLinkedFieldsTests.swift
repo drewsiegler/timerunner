@@ -146,6 +146,34 @@ import Testing
     }
   }
 
+  @Test func aSetWithNoStampsOnEitherSideGoesByTheGreaterTexts() throws {
+    let base = try record(twoDevices().a)
+    // Neither side has a stamp in the set, so they tie, and the greater texts decide, as for one
+    // field with no stamps. `bigJob` holds job B, the greater job text. `newerEnd` wrote the end
+    // later than anything else, so it is the side the merge starts from, and that must not make it
+    // win the set.
+    var bigJob = base
+    var newerEnd = base
+    for field in Self.linkedFields {
+      bigJob.stamps[field] = nil
+      newerEnd.stamps[field] = nil
+    }
+    bigJob.value.target.jobID = jobB
+    newerEnd.value.end = at("10:30")
+    newerEnd.stamps[.end] = FieldStamp(at: at("10:00"), device: deviceA)
+    for (x, y) in [(bigJob, newerEnd), (newerEnd, bigJob)] {
+      let result = FieldMerge.merge(x, y)
+      for field in Self.linkedFields {
+        #expect(result.merged.value.value(of: field) == bigJob.value.value(of: field), "\(field)")
+        #expect(result.merged.stamps[field] == nil, "\(field)")
+      }
+      // The end is not in the set, so its newer stamp wins it on its own.
+      #expect(result.merged.value.end == at("10:30"))
+      #expect(result.merged.stamps[.end] == newerEnd.stamps[.end])
+      #expect(result.lost.isEmpty)  // the set was never written
+    }
+  }
+
   @Test func equalNewestStampsInTheSetGoByTheGreaterTexts() throws {
     let base = try record(twoDevices().a)
     let tie = FieldStamp(at: at("10:00"), device: deviceA)
