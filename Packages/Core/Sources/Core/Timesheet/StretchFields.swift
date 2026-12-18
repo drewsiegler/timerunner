@@ -3,8 +3,9 @@
 import Foundation
 
 extension Stretch {
-  /// The fields sync merges one at a time. `meta.createdAt`, `modifiedAt` and `modifiedBy` are
-  /// bookkeeping, not content, so they are not here; `deletedAt` is, because deletion is a field.
+  /// The fields sync merges: the linked ones (`Stretch.linkedFields`) together, and each of the
+  /// others on its own. `meta.createdAt`, `modifiedAt` and `modifiedBy` are bookkeeping, not
+  /// content, so they are not here; `deletedAt` is, because deletion is a field.
   public enum Field: String, CaseIterable, Hashable, Sendable, Codable {
     case start, end, jobID, projectID, subTaskID, kind, paid, hourlyRate, rateSetByHand, timeZoneID, source,
       sessionID, edited, needsReview, deletedAt

@@ -249,7 +249,7 @@ A deterministic function that takes the session plan, the recorded user actions 
 
 ### Sync rules (in `Core`, with unit tests)
 - **One running timer:** if two devices start timers while offline, the later start wins. The earlier timer ends at the moment the later one started, and both stretches are flagged **needs review**.
-- **The same stretch edited on two devices:** the last edit wins, field by field. The losing values stay in the edit history and can be restored.
+- **The same stretch edited on two devices:** the last edit wins, field by field. The losing values stay in the edit history and can be restored. Job, project, sub-task, work or break, rate, hand-set flag, paid flag and start time win together as one set. If the merged end is then not after the start, the later device's version of that set and its end win together and the stretch is flagged **needs review**. **(Drew, 2026-12-17)**
 - **Delete versus edit:** the delete wins. The deleted stretch stays in the history and can be restored.
 - **Timing:** push timer actions (start, switch, break, stop) immediately, and batch everything else.
 

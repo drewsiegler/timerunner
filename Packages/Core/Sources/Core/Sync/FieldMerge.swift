@@ -28,7 +28,8 @@ public struct FieldStamp: Hashable, Comparable, Sendable, Codable {
   }
 }
 
-/// A record that sync merges one field at a time.
+/// A record that sync merges field by field. Some fields can be linked, and a rule between fields
+/// can be repaired.
 public protocol FieldMergeable: Hashable, Sendable {
   associatedtype Field: Hashable, CaseIterable, Sendable
 
@@ -38,6 +39,43 @@ public protocol FieldMergeable: Hashable, Sendable {
 
   /// The field's canonical text, the same for equal values. It breaks ties between equal stamps.
   func value(of field: Field) -> String?
+
+  /// Fields that only make sense together, such as a job and the sub-task that belongs to it. A
+  /// merge gives all of them to the side that wrote any of them last, so it never builds a mix that
+  /// no single edit made. The default is none, and then every field merges on its own.
+  static var linkedFields: Set<Field> { get }
+
+  /// What a merge must do to this value, which it just built from two copies, so that no rule
+  /// between its fields is broken. It is nil when none is, which is the default for every value.
+  /// Each copy can keep a rule that the merge of the two breaks, because the merge takes some
+  /// fields from one copy and some from the other.
+  var mergeRepair: MergeRepair<Self>? { get }
+}
+
+extension FieldMergeable {
+  public static var linkedFields: Set<Field> { [] }
+  public var mergeRepair: MergeRepair<Self>? { nil }
+}
+
+/// How a merge repairs a value that breaks a rule between its fields.
+public struct MergeRepair<Value: FieldMergeable>: Sendable {
+  /// The fields to take together from one side, each with its stamp. The side is the one that wrote
+  /// any of them last, as for linked fields.
+  public var fields: Set<Value.Field>
+  /// The field that tells people the value was repaired, so they can look at it. It must not be one
+  /// of `fields`.
+  public var flag: Value.Field
+  /// Raises the flag in a value.
+  public var raiseFlag: @Sendable (inout Value) -> Void
+
+  public init(
+    fields: Set<Value.Field>, flag: Value.Field,
+    raiseFlag: @escaping @Sendable (inout Value) -> Void
+  ) {
+    self.fields = fields
+    self.flag = flag
+    self.raiseFlag = raiseFlag
+  }
 }
 
 extension Stretch: FieldMergeable {
@@ -60,6 +98,23 @@ extension Stretch: FieldMergeable {
     case .deletedAt: target.meta.deletedAt = source.meta.deletedAt
     }
   }
+
+  /// Job, project, sub-task, work or break, rate, hand-set flag, paid flag and start time. Merged
+  /// one by one they could make stretches no single edit made: a paid break at a rate, or a
+  /// sub-task that belongs to another job. The end stays on its own.
+  public static var linkedFields: Set<Field> {
+    [.jobID, .projectID, .subTaskID, .kind, .paid, .hourlyRate, .rateSetByHand, .start]
+  }
+
+  /// A stretch whose end is not after its start, compared in whole milliseconds, is repaired by
+  /// taking the linked set and the end together from the side that wrote last, and flagging it
+  /// `needsReview`.
+  public var mergeRepair: MergeRepair<Stretch>? {
+    guard end.millis <= start.millis else { return nil }
+    return MergeRepair(fields: Self.linkedFields.union([.end]), flag: .needsReview) {
+      $0.needsReview = true
+    }
+  }
 }
 
 /// A record plus the stamp of each field's last write. A field with no stamp has never been written,
@@ -68,8 +123,9 @@ extension Stretch: FieldMergeable {
 /// The stamps must be kept like this: an edit stamps exactly the fields whose canonical text
 /// (`value(of:)`) it changed, with its own time and device, and leaves every other stamp alone. The
 /// tests' `SimulatedDevice.edit` is a working example. A store that stamped the whole record on
-/// every edit would break two things. A later edit of any field would also carry a newer
-/// `deletedAt` stamp, so it would undo another device's delete. And `FieldMerge.merge` would list
+/// every edit would break three things. A later edit of any field would also carry a newer
+/// `deletedAt` stamp, so it would undo another device's delete. It would also win the linked
+/// fields, and undo another device's earlier edit to one of them. And `FieldMerge.merge` would list
 /// every value that differs in `lost`.
 public struct Versioned<Value: FieldMergeable>: Hashable, Sendable {
   public var value: Value
@@ -97,91 +153,161 @@ public struct LostValue<Field: Hashable & Sendable>: Hashable, Sendable {
 }
 
 public enum FieldMerge {
-  /// Merges two copies of a record one field at a time, so `merge(a, b)` and `merge(b, a)` agree.
+  /// Merges two copies of a record, so that `merge(a, b)` and `merge(b, a)` agree.
   ///
-  /// - The greater stamp wins a field, and a missing stamp loses to any stamp. Two missing stamps are
-  ///   equal, and the merged stamp is then missing too.
+  /// A field merges on its own unless it is linked (`FieldMergeable.linkedFields`):
+  /// - The greater stamp wins a field, and a missing stamp loses to any stamp. Two missing stamps
+  ///   are equal, and the merged stamp is then missing too.
   /// - Equal stamps with different values go to the greater canonical text. A missing text sorts
   ///   below any text.
   /// - The merged stamp is the winner's.
-  /// - Whatever isn't a `Field`, such as `RecordMeta.modifiedAt` and `modifiedBy`, comes from the
-  ///   side with the newest write. The phase 3 Store re-stamps those after a merge.
+  ///
+  /// The linked fields merge as one set, so a merge never mixes them: no paid break, and no
+  /// sub-task of another job. The side whose newest stamp among them is greater wins every one of
+  /// them, each with its own stamp. A side with no stamps among them loses to any stamp. Equal
+  /// newest stamps go to the side whose canonical texts compare greater, taking the fields in
+  /// `Field.allCases` order, and if the texts match too, to the side whose stamps compare greater
+  /// in the same way.
+  ///
+  /// If the merged value breaks a rule between its fields (`FieldMergeable.mergeRepair`), the merge
+  /// repairs it. For a `Stretch` that is an end that is not after the start, which happens when
+  /// one device moved the start and another moved the end. The repair takes every field it names,
+  /// here the linked set and `end`, together from the side whose newest stamp among them is
+  /// greater, with ties going as above, each with its own stamp. Then it raises the flag,
+  /// `needsReview`. The flag's stamp is the newest of its merged stamp and every stamp among the
+  /// repaired fields on both sides. So it is never older than a write the repair replaced, and at
+  /// an equal stamp "true" beats "false", so merging with a copy that lacks the flag keeps it. A
+  /// copy that already crosses is flagged too, so `merge(a, a) == a` holds for copies that don't.
+  ///
+  /// Whatever isn't a `Field`, such as `RecordMeta.modifiedAt` and `modifiedBy`, comes from the
+  /// side with the newest write. The phase 3 Store re-stamps those after a merge.
   ///
   /// The stamps must follow the contract on `Versioned`: an edit stamps exactly the fields it
-  /// changed. A store that stamps whole records lets a later edit un-delete a stretch, and makes
-  /// `lost` list every value that differs.
+  /// changed. A store that stamps whole records lets a later edit un-delete a stretch or win the
+  /// linked fields, and makes `lost` list every value that differs.
   ///
   /// `lost` holds candidates for the edit history, in `Field.allCases` order. Each is a value that
-  /// differs from the winner's, with the stamp it was written under. Two kinds are left out: a
-  /// value with no stamp, which was never written, so there is nothing to restore, and a value
-  /// whose stamp the winning side holds on another field, because the winner had seen that write.
-  /// - It never leaves out a write the winner has not seen: leaving one out needs the winner to
-  ///   hold that write's stamp.
-  /// - It can list a write the winner had seen and replaced, when no other field of the winner
-  ///   still carries that write's stamp. That is so when the write changed only that one field,
-  ///   when the winner has since replaced every other field the write changed, when a store stamps
+  /// differs from the one the merge kept, with the stamp it was written under. Two kinds are left
+  /// out: a value with no stamp, which was never written, so there is nothing to restore, and a
+  /// value whose stamp the other side holds on another field, because that side had seen the write.
+  /// - It never leaves out a write the other side has not seen: leaving one out needs that side to
+  ///   hold the write's stamp.
+  /// - It can list a write the other side had seen and replaced, when no other field of that side
+  ///   still carries the write's stamp. That is so when the write changed only that one field,
+  ///   when the side has since replaced every other field the write changed, when a store stamps
   ///   whole records, and when the two sides hold the same stamp at different precision
   ///   (`FieldStamp` rounds to whole milliseconds so that they don't).
   /// - So the phase 3 Store should treat the entries as candidates, and deduplicate them by
   ///   (field, stamp, value) against the history it already holds.
   ///
-  /// Known limit: merging field by field can combine fields that one device edited together with
-  /// another device's edits, into a state no single edit made. Examples are a paid break (one
-  /// device hand-sets a rate while the other turns the stretch into a break), an `end` before the
-  /// `start` (one device moved the start and the other the end), and a sub-task that belongs to a
-  /// different job than the merged `jobID`. That is how the spec reads today (section 6: "the last
-  /// edit wins for each field"), and whether it should change is an open design question for the
-  /// owner. Until it is settled, callers must treat a merged stretch as unvalidated.
+  /// Known limit: the repair looks at two copies at a time, so three copies merged in different
+  /// orders can end differently when a crossing is involved. One order can meet a crossing on the
+  /// way and flag the stretch where another never does, or keep a different set. Merging in a copy
+  /// that was already merged in changes nothing, so each order still leaves its devices equal, but
+  /// not always equal to what another order leaves. With no crossing on the way, the order never
+  /// matters.
   public static func merge<V: FieldMergeable>(
     _ a: Versioned<V>, _ b: Versioned<V>
   ) -> (merged: Versioned<V>, lost: [LostValue<V.Field>]) {
+    let fields = Array(V.Field.allCases)
     let base = baseSide(a, b)
-    var merged = Versioned(value: base == .a ? a.value : b.value, stamps: [:])
-    var lost: [LostValue<V.Field>] = []
-    for field in V.Field.allCases {
-      let winner = winningSide(of: field, a, b, whenEqual: base)
-      let (won, beaten) = winner == .a ? (a, b) : (b, a)
-      merged.stamps[field] = won.stamps[field]
-      if winner != base { V.copy(field, from: won.value, into: &merged.value) }
-      let lostText = beaten.value.value(of: field)
-      if lostText != won.value.value(of: field), let stamp = beaten.stamps[field],
-        !won.stamps.contains(where: { $0.key != field && $0.value == stamp })
-      {
-        lost.append(LostValue(field: field, value: lostText, stamp: stamp))
-      }
+
+    // Who supplies each field: the linked fields as one set, and every other field on its own.
+    let linkedFields = V.linkedFields
+    let linked = fields.filter { linkedFields.contains($0) }
+    let linkedSide = winningSide(of: linked, a, b, whenEqual: base)
+    var suppliers: [V.Field: Side] = [:]
+    for field in fields {
+      suppliers[field] =
+        linkedFields.contains(field)
+        ? linkedSide : winningSide(of: [field], a, b, whenEqual: base)
     }
-    return (merged, lost)
+    var merged = assemble(a, b, base: base, suppliers: suppliers)
+
+    // Put right a value that no single edit could have made.
+    if let repair = merged.value.mergeRepair {
+      let repaired = fields.filter { repair.fields.contains($0) }
+      let repairedSide = winningSide(of: repaired, a, b, whenEqual: base)
+      let stamps = [merged.stamps[repair.flag]] + repaired.flatMap { [a.stamps[$0], b.stamps[$0]] }
+      for field in repaired { suppliers[field] = repairedSide }
+      merged = assemble(a, b, base: base, suppliers: suppliers)
+      repair.raiseFlag(&merged.value)
+      merged.stamps[repair.flag] = stamps.compactMap { $0 }.max()
+    }
+    return (merged, lostValues(merged, a, b))
   }
 }
 
 private enum Side { case a, b }
 
-/// The side that supplies everything that isn't a field. It has the greater newest stamp, and a side
-/// with no stamps loses. Equal newest stamps go to the side whose field texts compare greater in
-/// `Field.allCases` order. If those are equal too, the sides are field-equal and either will do.
-private func baseSide<V: FieldMergeable>(_ a: Versioned<V>, _ b: Versioned<V>) -> Side {
-  let newestA = a.stamps.values.max()
-  let newestB = b.stamps.values.max()
-  if newestA != newestB { return isGreater(newestA, than: newestB) ? .a : .b }
+/// The merged value: the base side's, with each field taken from its supplier.
+private func assemble<V: FieldMergeable>(
+  _ a: Versioned<V>, _ b: Versioned<V>, base: Side, suppliers: [V.Field: Side]
+) -> Versioned<V> {
+  var merged = Versioned(value: base == .a ? a.value : b.value, stamps: [:])
   for field in V.Field.allCases {
+    let side = suppliers[field] ?? base
+    let source = side == .a ? a : b
+    merged.stamps[field] = source.stamps[field]
+    if side != base { V.copy(field, from: source.value, into: &merged.value) }
+  }
+  return merged
+}
+
+/// The values the merge did not keep, for `FieldMerge.merge`'s `lost`. A value is listed when it
+/// differs from the merged one, has a stamp, and the other side doesn't hold that stamp on another
+/// field. When the merge itself set the field, as with a repair's flag, both sides can lose it.
+private func lostValues<V: FieldMergeable>(
+  _ merged: Versioned<V>, _ a: Versioned<V>, _ b: Versioned<V>
+) -> [LostValue<V.Field>] {
+  var lost: [LostValue<V.Field>] = []
+  for field in V.Field.allCases {
+    let kept = merged.value.value(of: field)
+    var losing: [LostValue<V.Field>] = []
+    for (side, other) in [(a, b), (b, a)] {
+      let text = side.value.value(of: field)
+      if text != kept, let stamp = side.stamps[field],
+        !other.stamps.contains(where: { $0.key != field && $0.value == stamp })
+      {
+        let entry = LostValue(field: field, value: text, stamp: stamp)
+        if !losing.contains(entry) { losing.append(entry) }
+      }
+    }
+    lost += losing.sorted {
+      $0.stamp != $1.stamp ? $0.stamp < $1.stamp : isGreater($1.value, than: $0.value)
+    }
+  }
+  return lost
+}
+
+/// The side that supplies everything that isn't a field: the side that wins all the fields taken
+/// as one group. If the sides match in every text and stamp, either will do for the fields, and the
+/// first is taken for the rest.
+private func baseSide<V: FieldMergeable>(_ a: Versioned<V>, _ b: Versioned<V>) -> Side {
+  winningSide(of: Array(V.Field.allCases), a, b, whenEqual: .a)
+}
+
+/// The side that wins `group` as a set. It has the greater newest stamp among the fields, and a
+/// side with no stamps among them loses. Equal newest stamps go to the side whose texts compare
+/// greater, then to the side whose stamps do, taking the fields in the order given. A group of one
+/// field is that field's own rule. Sides that match in all of it hold the same texts and stamps for
+/// the group, so `whenEqual` is as good as either.
+private func winningSide<V: FieldMergeable>(
+  of group: [V.Field], _ a: Versioned<V>, _ b: Versioned<V>, whenEqual: Side
+) -> Side {
+  let newestA = group.compactMap { a.stamps[$0] }.max()
+  let newestB = group.compactMap { b.stamps[$0] }.max()
+  if newestA != newestB { return isGreater(newestA, than: newestB) ? .a : .b }
+  for field in group {
     let textA = a.value.value(of: field)
     let textB = b.value.value(of: field)
     if textA != textB { return isGreater(textA, than: textB) ? .a : .b }
   }
-  return .a
-}
-
-/// The side that wins `field`. Identical stamps and text return `whenEqual`, so the merged value
-/// keeps its own.
-private func winningSide<V: FieldMergeable>(
-  of field: V.Field, _ a: Versioned<V>, _ b: Versioned<V>, whenEqual: Side
-) -> Side {
-  let stampA = a.stamps[field]
-  let stampB = b.stamps[field]
-  if stampA != stampB { return isGreater(stampA, than: stampB) ? .a : .b }
-  let textA = a.value.value(of: field)
-  let textB = b.value.value(of: field)
-  if textA != textB { return isGreater(textA, than: textB) ? .a : .b }
+  for field in group {
+    let stampA = a.stamps[field]
+    let stampB = b.stamps[field]
+    if stampA != stampB { return isGreater(stampA, than: stampB) ? .a : .b }
+  }
   return whenEqual
 }
 
