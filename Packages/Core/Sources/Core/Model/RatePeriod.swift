@@ -7,6 +7,34 @@ public struct RatePeriod: Identifiable, Hashable, Sendable, Codable {
   public enum Owner: Hashable, Sendable, Codable {
     case job(UUID)
     case project(UUID)
+
+    // Stored as `{"id":"<uuid>","kind":"job"}` (or `"project"`), not as the synthesized
+    // `{"job":{"_0":"<uuid>"}}`. The text is part of the stored format, so a later refactor of
+    // the cases can't change it, and a database can keep the kind and the ID in two columns.
+    private enum CodingKeys: String, CodingKey { case kind, id }
+
+    private enum Kind: String, Codable { case job, project }
+
+    public init(from decoder: Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      let id = try container.decode(UUID.self, forKey: .id)
+      switch try container.decode(Kind.self, forKey: .kind) {
+      case .job: self = .job(id)
+      case .project: self = .project(id)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.container(keyedBy: CodingKeys.self)
+      switch self {
+      case .job(let id):
+        try container.encode(Kind.job, forKey: .kind)
+        try container.encode(id, forKey: .id)
+      case .project(let id):
+        try container.encode(Kind.project, forKey: .kind)
+        try container.encode(id, forKey: .id)
+      }
+    }
   }
 
   public var id: UUID
