@@ -155,6 +155,27 @@ import Testing
     }
   }
 
+  @Test func mergeKeepsAReviewFlag() throws {
+    // `needsReview` is a warning for a person to look at the time. A merge must not lose it
+    // because the flagged piece happened to be the second one.
+    func merged(firstFlagged: Bool, secondFlagged: Bool) throws -> Stretch {
+      var first = s1
+      first.needsReview = firstFlagged
+      var second = s1
+      second.id = testID(60)
+      second.start = first.end
+      second.end = at("10:30")
+      second.needsReview = secondFlagged
+      let cs = try Timesheet.apply(
+        .merge(first: first.id, second: second.id), to: [first, second], context: ctx)
+      return try #require(cs.changes.first { $0.after.id == first.id }?.after)
+    }
+    #expect(try merged(firstFlagged: true, secondFlagged: false).needsReview)
+    #expect(try merged(firstFlagged: false, secondFlagged: true).needsReview)
+    #expect(try merged(firstFlagged: true, secondFlagged: true).needsReview)
+    #expect(try !merged(firstFlagged: false, secondFlagged: false).needsReview)
+  }
+
   @Test func moveReprices() throws {
     let cs = try Timesheet.apply(.move(id: s2.id, to: A), to: day, context: ctx)
     let moved = try #require(cs.changes.first?.after)

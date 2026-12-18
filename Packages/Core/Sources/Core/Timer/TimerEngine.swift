@@ -17,8 +17,8 @@ public enum TimerEngine {
       .filter { supportedSeconds.contains($0.effectiveAt.timeIntervalSince1970) }
       .filter { $0.effectiveAt <= now }
       .sorted {
-        ($0.effectiveAt, $0.recordedAt, $0.id.uuidString)
-          < ($1.effectiveAt, $1.recordedAt, $1.id.uuidString)
+        ($0.effectiveAt, $0.replayRank, $0.recordedAt, $0.id.uuidString)
+          < ($1.effectiveAt, $1.replayRank, $1.recordedAt, $1.id.uuidString)
       }
     var replay = Replay()
     for action in ordered {
@@ -28,6 +28,13 @@ public enum TimerEngine {
     replay.advance(to: now)
     return replay.snapshot(now: now)
   }
+}
+
+extension TimerAction {
+  /// Orders actions that share an instant: a flag goes after every other kind. A flag marks the
+  /// segment open at its instant, so when two devices' clocks disagree and its `recordedAt` is
+  /// earlier than the start's, it must still land on the segment that start opens.
+  fileprivate var replayRank: Int { kind == .flagNeedsReview ? 1 : 0 }
 }
 
 /// The state of one replay. One method per action kind, and one for the passage of time.

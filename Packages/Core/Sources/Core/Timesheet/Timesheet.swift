@@ -162,6 +162,7 @@ private struct EditSession {
       try checkMergeable(first, second)
       first.end = second.end
       first.rateSetByHand = first.rateSetByHand || second.rateSetByHand
+      first.needsReview = first.needsReview || second.needsReview
       first.edited = true
       second.edited = true
       second.meta.deletedAt = context.now

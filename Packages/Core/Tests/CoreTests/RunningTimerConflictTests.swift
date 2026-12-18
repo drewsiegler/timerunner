@@ -375,6 +375,24 @@ import Testing
     #expect(flags(s) == [false, true])
   }
 
+  @Test func aFlagRecordedBeforeTheStartItFlagsStillMarksTheFirstSegment() {
+    // Two devices' clocks disagree, so the flag's `recordedAt` is earlier than the start's. At the
+    // same instant the flag goes after the action that opens the segment, whatever the clocks say.
+    let sc = Scenario(steps: [
+      step(0, start(B), recordedAt: 5), step(0, .flagNeedsReview, recordedAt: 2),
+    ])
+    let s = sc.snapshot(at: 10)
+    #expect(sc.segs(s) == [Seg(0, nil, w, "B")])
+    #expect(flags(s) == [true])
+
+    // The same at a switch: the flag marks the segment that starts there, not the one that ends.
+    let atASwitch = Scenario(steps: [
+      step(0, start(B)), step(20, switchTo(AX), recordedAt: 21),
+      step(20, .flagNeedsReview, recordedAt: 19),
+    ])
+    #expect(flags(atASwitch.snapshot(at: 30)) == [false, true])
+  }
+
   @Test func aFlagWithNoSegmentToMarkIsIgnored() {
     let beforeTheStart = Scenario(steps: [
       step(0, start(B)), step(-10, .flagNeedsReview, recordedAt: 5),
