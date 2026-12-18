@@ -8,7 +8,7 @@ The approved design is the source of truth: `docs/superpowers/specs/2026-12-17-t
 
 ## Status
 
-This is a new project. Only this file and `docs/` exist so far, so the layout and commands below are the plan. Update them once the real project exists, and check off each phase here as it ships.
+Phase 1 is built and tested: `Packages/Core` exists. The app targets, `Store`, `Integrations` and `AppIntentsKit` don't exist yet, so the rest of the layout and commands below is still the plan. Update them as each part is built, and check off each phase here as it ships.
 
 - [x] Design approved (2026-12-17)
 - [ ] Phase 0: Setup (Drew does this): app ID, App Store Connect record, public GitHub repo
@@ -24,7 +24,7 @@ This is a new project. Only this file and `docs/` exist so far, so the layout an
 
 ## Workflow
 
-- **Next step: a plan.** Run `superpowers:writing-plans` on the spec. Write one plan per phase and save it in `docs/superpowers/plans/`. Start with phases 1 and 2.
+- **Plans:** the plans for phases 1 and 2 are in `docs/superpowers/plans/`, and phase 1 is done. Phase 2 starts from its plan. Each later phase gets a plan from `superpowers:writing-plans` before it starts.
 - Carry out plans with `superpowers:subagent-driven-development` (or `superpowers:executing-plans`), on a separate branch for each phase.
 - Write the test first for `Core` and `Store` (`superpowers:test-driven-development`).
 - Don't say something works until you've run it (`superpowers:verification-before-completion`), and show the test or build output.

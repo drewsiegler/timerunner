@@ -33,6 +33,7 @@ These fill gaps the spec leaves to the builder. Every task assumes them.
 - **D8. Walk-away ranges wait for an answer.** On the Mac, an idle stretch of 10 minutes or more becomes a *pending* segment. It is not settled until the user answers. If the session ends unanswered, it stays work and is flagged `needsReview`.
 - **D9. Edits and reports are built here.** Spec §7 lists timesheet editing and reports under phase 2. Their logic is pure and money-critical, so it is built and tested in Core now, and phase 2 adds only storage and UI.
 - **D10. Sync merge.** Per-field last-writer-wins with `(timestamp, deviceID)` stamps. Deletion is the `deletedAt` field, so a delete beats an edit to other fields, and a later restore beats the delete.
+  - Superseded in part by Drew's Q11 (2026-12-17): job, project, sub-task, kind, paid, rate, hand-set flag and start merge as one linked set, with a repair when the merged end isn't after the start; see spec section 6 and FieldMerge.swift.
 - **D11. Smaller calls.** A manual "take a break" during a Pomodoro abandons that work interval: it doesn't count toward the long break, and the next interval starts fresh. A switch made during a break or a pause applies when work resumes. Starting a session while one runs is a switch (enforced in phase 2).
 
 ## Questions for Drew
@@ -1069,6 +1070,7 @@ Also write these, each with the same exactness:
 - `validation`: each error case above.
 - `deleteThenRestoreTrimsWhatWasAddedSince`.
 - `undoRestoresEverything`: after the add test's change set, `undo` gives s1 its original content (`hasSameContent`), and both new stretches are tombstoned.
+- Start re-pricing, `setRate` and the hand-set flag (D6, Q2) are covered by these tests in `TimesheetTests`: `movingTheStartRepricesAtTheNewStart`, `changingOnlyTheEndKeepsTheRateAcrossARateChange`, `midnightPiecesInheritTheNewPrice`, `aBackdatedRatePeriodLeavesASavedStretchAlone`, `setRateOnWorkAndBreaks`, `setRateOnAnOverrunStaysUnpaid`, `settingTheSameRateChangesNothing`, `setRateMarksTheRateAsSetByHand`, `startEditKeepsAHandSetRate`, `moveToAnotherJobClearsAHandSetRate`, `subTaskOnlyMoveKeepsTheStoredRate`, `piecesAndMergesKeepAHandSetRate`, `undoOfSetRateRestoresRateBookPricing` and `rateSetByHandIsAField`.
 
 - [ ] **Step 2: Run the tests and see them fail.**
 - [ ] **Step 3: Implement `StretchFields.swift` and `Timesheet.swift`.**
@@ -1094,6 +1096,7 @@ Also write these, each with the same exactness:
     associatedtype Field: Hashable, CaseIterable, Sendable
     static func copy(_ field: Field, from source: Self, into target: inout Self)
     func value(of field: Field) -> String?
+    // As built, the protocol also has `linkedFields` and `mergeRepair` (Drew's Q11, see D10): FieldMerge.swift.
   }
   extension Stretch: FieldMergeable {}
   public struct Versioned<Value: FieldMergeable>: Hashable, Sendable { public var value: Value; public var stamps: [Value.Field: FieldStamp] }
@@ -1113,7 +1116,7 @@ Also write these, each with the same exactness:
   ```
 
 Rules (spec §6, D10):
-- **Merge.** For each field, the greater stamp wins, and a missing stamp loses to any stamp. Equal stamps with different values go to the greater `value(of:)` text, so `merge(a, b) == merge(b, a)`. When the values differ, the losing value goes in `lost`, in `Field.allCases` order. The merged stamp is the winner's.
+- **Merge.** For each field, the greater stamp wins, and a missing stamp loses to any stamp. Equal stamps with different values go to the greater `value(of:)` text, so `merge(a, b) == merge(b, a)`. When the values differ, the losing value goes in `lost`, in `Field.allCases` order. The merged stamp is the winner's. Superseded in part by Drew's Q11 (D10): as built, the linked fields merge as one set, and a repair flags `needsReview` when the merged end isn't after the start. See FieldMerge.swift.
 - **Two timers.** If the sessions overlap (the earlier one has no end, or ends after the later one starts), the later start wins. On a tie, the greater `sessionID.uuidString` wins. `cut` = the winner's start.
   - Stop action ID: `StableID.derive(from: loser, purpose: .syntheticAction, index: 1)`.
   - Flag action ID: `StableID.derive(from: winner, purpose: .syntheticAction, index: 2)`.

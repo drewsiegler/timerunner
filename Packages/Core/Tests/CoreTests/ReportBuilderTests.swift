@@ -538,7 +538,7 @@ import Testing
     }
   }
 
-  @Test func stretchesThatStartTogetherAreAddedInIDOrder() {
+  @Test func stretchesThatStartTogetherAddUpTheSameInAnyInputOrder() {
     // The addition order is by start, then by ID text. Two stretches with the same start are the
     // only way to test the second half, and real stretches never overlap, so these are made up.
     // Decimal addition is not associative, and these three amounts do not add up the same in both
