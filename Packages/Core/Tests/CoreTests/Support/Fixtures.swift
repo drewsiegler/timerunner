@@ -43,6 +43,18 @@ func stretch(
     needsReview: false, meta: meta(iso(from)))
 }
 
+/// A session that started at `start`, in the zone it was recorded in. It has no end: only the start
+/// and the Pomodoro count matter to the code that reads sessions so far. Tests only.
+func session(
+  _ id: UUID, start: String, pomodoros: Int, zone: String = la, deleted: Bool = false
+) -> Session {
+  var recordMeta = meta(iso(start))
+  if deleted { recordMeta.deletedAt = iso(start).addingTimeInterval(3_600) }
+  return Session(
+    id: id, startedAt: iso(start), endedAt: nil, timeZoneID: zone, pomodorosCompleted: pomodoros,
+    meta: recordMeta)
+}
+
 /// An ID generator that hands out `testID(first)`, `testID(first + 1)`, ... Safe to share across threads.
 func sequentialIDs(from first: Int) -> @Sendable () -> UUID {
   let next = Mutex(first)
