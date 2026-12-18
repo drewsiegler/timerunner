@@ -257,7 +257,7 @@ import Testing
       context: ctx)
     var current = day.filter { $0.id != s1.id }
     current += add.changes.map(\.after)
-    let undo = Timesheet.undo(add, current: current, context: context())
+    let undo = try Timesheet.undo(add, current: current, context: context())
     let s1Back = try #require(undo.changes.first { $0.after.id == s1.id }?.after)
     #expect(s1Back.hasSameContent(as: s1))
     #expect(s1Back.meta.modifiedAt == now)
@@ -315,7 +315,7 @@ import Testing
       context: context(lockedFrom: nil))
     list = applying(add, to: list)
     let manualID = try #require(add.changes.first?.after.id)
-    let undo = Timesheet.undo(shrink, current: list, context: context())
+    let undo = try Timesheet.undo(shrink, current: list, context: context())
     let result = applying(undo, to: list)
     let restored = try #require(result.first { $0.id == s2.id })
     #expect(restored.hasSameContent(as: s2))
@@ -328,7 +328,7 @@ import Testing
     let cover = try Timesheet.apply(
       .setTimes(id: s1.id, start: s1.start, end: at("11:00")), to: day, context: ctx)
     let list = applying(cover, to: day)
-    let undo = Timesheet.undo(cover, current: list, context: context())
+    let undo = try Timesheet.undo(cover, current: list, context: context())
     let result = applying(undo, to: list)
     #expect(result.first { $0.id == s1.id }?.hasSameContent(as: s1) == true)
     #expect(result.first { $0.id == s2.id }?.hasSameContent(as: s2) == true)
@@ -345,9 +345,68 @@ import Testing
       .add(target: B, kind: .work, start: at("10:30"), end: at("11:00"), timeZoneID: la), to: list,
       context: context())
     list = applying(add, to: list)
-    let undo = Timesheet.undo(cover, current: list, context: context())
+    let undo = try Timesheet.undo(cover, current: list, context: context())
     let result = applying(undo, to: list)
     #expect(!liveOverlaps(result))
+  }
+
+  /// A stretch from 09:00 to 17:00 that was cut back to end at 10:00: it, the change set that cut it,
+  /// and the list after the cut.
+  func cutBackTo10() throws -> (long: Stretch, cut: ChangeSet, list: [Stretch]) {
+    var long = s1
+    long.end = at("17:00")
+    let cut = try Timesheet.apply(
+      .setTimes(id: long.id, start: long.start, end: at("10:00")), to: [long], context: ctx)
+    return (long, cut, applying(cut, to: [long]))
+  }
+
+  @Test func undoCannotRestoreIntoTheRunningTimer() throws {
+    // A timer started at 10:30, and it is now 17:30. The cut gave up 10:00 to 17:00, and the timer
+    // saves its own time as stretches, so putting the range back would pay 10:30 to 17:00 twice.
+    let (_, cut, list) = try cutBackTo10()
+    let busy = context(lockedFrom: at("10:30"), now: at("17:30"))
+    #expect(throws: TimesheetError.overlapsRunningTimer) {
+      try Timesheet.undo(cut, current: list, context: busy)
+    }
+    // The refusal changes nothing, not even the IDs the context hands out.
+    #expect(busy.makeID() == testID(101))
+  }
+
+  @Test func undoCannotRestoreAnEndInTheFuture() throws {
+    // No timer is running, but it is only 11:00. The 17:00 end that the cut gave up is still ahead.
+    let (_, cut, list) = try cutBackTo10()
+    #expect(throws: TimesheetError.endInFuture) {
+      try Timesheet.undo(cut, current: list, context: context(now: at("11:00")))
+    }
+  }
+
+  @Test func undoOfADeleteCannotBringTheStretchBackOverTheRunningTimer() throws {
+    // The delete leaves start and end alone, but the stretch comes back to life, and a timer has
+    // started over its time since (the user gave it a start of 09:30).
+    let del = try Timesheet.apply(.delete(id: s1.id), to: day, context: ctx)
+    let list = applying(del, to: day)
+    #expect(throws: TimesheetError.overlapsRunningTimer) {
+      try Timesheet.undo(del, current: list, context: context(lockedFrom: at("09:30")))
+    }
+  }
+
+  @Test func undoStillWorksWhenTheRestoredRangeIsFine() throws {
+    // The timer started at 17:00, exactly where the restored range ends, and it is now 17:30.
+    let (long, cut, list) = try cutBackTo10()
+    let undo = try Timesheet.undo(
+      cut, current: list, context: context(lockedFrom: at("17:00"), now: at("17:30")))
+    let back = try #require(undo.changes.first?.after)
+    #expect(undo.changes.count == 1 && back.hasSameContent(as: long))
+  }
+
+  @Test func undoOfAChangeThatLeftTheRangeAloneIsNotChecked() throws {
+    // Only a start or an end that the undo would change is checked. s1 ends at 10:00, past a lock
+    // at 09:30, and undoing its new rate still goes through.
+    let rate = try Timesheet.apply(.setRate(id: s1.id, hourlyRate: 65), to: day, context: ctx)
+    let rated = applying(rate, to: day)
+    let busy = context(lockedFrom: at("09:30"), now: at("17:30"))
+    let undo = try Timesheet.undo(rate, current: rated, context: busy)
+    #expect(undo.changes.first?.after.hourlyRate == 40)
   }
 
   @Test func movingTheStartRepricesAtTheNewStart() throws {
@@ -497,7 +556,7 @@ import Testing
   @Test func undoOfSetRateRestoresRateBookPricing() throws {
     let cs = try Timesheet.apply(.setRate(id: s1.id, hourlyRate: 65), to: day, context: ctx)
     let list = applying(cs, to: day)
-    let undo = Timesheet.undo(cs, current: list, context: context())
+    let undo = try Timesheet.undo(cs, current: list, context: context())
     let back = try #require(undo.changes.first?.after)
     #expect(back.hourlyRate == 40 && !back.rateSetByHand)
   }

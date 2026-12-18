@@ -91,10 +91,16 @@ public enum Timesheet {
   /// tombstones the ones it created. Restored ranges clear their live neighbors the same way
   /// other edits do (trim, split or remove, with notices), so undo never leaves an overlap.
   /// Entries already identical to their target content are skipped.
+  ///
+  /// A restored stretch that takes time it does not hold now (a different start or end, or one
+  /// that comes back from deleted) is checked like any other edit, against the context's `now` and
+  /// `lockedFrom`. If it ends in the future or over the running timer, undo throws `.endInFuture`
+  /// or `.overlapsRunningTimer`, and nothing is changed: restoring it would bill that time twice.
   public static func undo(
     _ changeSet: ChangeSet, current: [Stretch], context: EditContext
-  ) -> ChangeSet {
+  ) throws -> ChangeSet {
     var session = EditSession(stretches: current, context: context)
+    try session.validateRestore(changeSet)
     let changeSetID = context.makeID()
     session.restore(changeSet)
     return session.finish(id: changeSetID, leading: session.restoredOrder)
@@ -231,28 +237,51 @@ private struct EditSession {
     }
   }
 
+  /// Throws if undoing `changeSet` would put a live stretch where an edit may not go: ending in the
+  /// future, or after the running timer's start. Only a stretch that takes time it does not hold now
+  /// is checked: its start or end changes, or it comes back from deleted. Saves nothing.
+  func validateRestore(_ changeSet: ChangeSet) throws {
+    for change in changeSet.changes {
+      guard let target = undone(change), !target.meta.isDeleted else { continue }
+      if let current = working[target.id], !current.meta.isDeleted,
+        current.start.millis == target.start.millis, current.end.millis == target.end.millis
+      {
+        continue
+      }
+      try validateRange(target.start, target.end)
+    }
+  }
+
   /// Puts back each changed stretch's earlier content and tombstones the ones the change set
   /// created, then clears neighbors around every restored live range.
   mutating func restore(_ changeSet: ChangeSet) {
     var restoredLive: [Stretch] = []
     for change in changeSet.changes {
-      let id = change.after.id
-      var target: Stretch
-      if let before = change.before {
-        target = before
-      } else if let now = working[id] {
-        target = now
-        target.meta.deletedAt = context.now
-      } else {
-        continue
-      }
-      if let now = working[id], target.hasSameContent(as: now) { continue }
+      guard var target = undone(change) else { continue }
       target.meta.touch(at: context.now, by: context.device)
       save(target)
-      restoredOrder.append(id)
+      restoredOrder.append(change.after.id)
       if !target.meta.isDeleted { restoredLive.append(target) }
     }
     for stretch in restoredLive { clearNeighbors(of: stretch) }
+  }
+
+  /// What undoing `change` makes of its stretch: the content it had before, or a tombstone if the
+  /// change created it. Nil when there is nothing to do, because the stretch is not here or already
+  /// has that content.
+  private func undone(_ change: StretchChange) -> Stretch? {
+    let id = change.after.id
+    var target: Stretch
+    if let before = change.before {
+      target = before
+    } else if let current = working[id] {
+      target = current
+      target.meta.deletedAt = context.now
+    } else {
+      return nil
+    }
+    if let current = working[id], target.hasSameContent(as: current) { return nil }
+    return target
   }
 
   /// The leading stretches first (if changed), then the others by start.
