@@ -31,7 +31,7 @@ public struct Stretch: Identifiable, Hashable, Sendable, Codable {
   public init(
     id: UUID, sessionID: UUID?, target: WorkTarget, kind: Kind, start: Date, end: Date,
     timeZoneID: String, paid: Bool, hourlyRate: Decimal?, source: Source, edited: Bool,
-    needsReview: Bool, meta: RecordMeta, rateSetByHand: Bool = false
+    needsReview: Bool, meta: RecordMeta, rateSetByHand: Bool
   ) {
     self.id = id
     self.sessionID = sessionID

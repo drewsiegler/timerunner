@@ -48,7 +48,7 @@ func stretch(
   Stretch(
     id: id, sessionID: nil, target: target, kind: kind, start: iso(from), end: iso(to),
     timeZoneID: zone, paid: paid, hourlyRate: rate, source: .timer, edited: false,
-    needsReview: false, meta: meta(iso(from)))
+    needsReview: false, meta: meta(iso(from)), rateSetByHand: false)
 }
 
 /// A session that started at `start`, in the zone it was recorded in. It has no end: only the start

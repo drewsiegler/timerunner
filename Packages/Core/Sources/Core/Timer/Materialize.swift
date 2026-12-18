@@ -24,6 +24,6 @@ extension Stretch {
       start: segment.start, end: end, timeZoneID: segment.timeZoneID,
       paid: segment.kind != .breakOverrun && price.paid, hourlyRate: price.hourlyRate,
       source: .timer, edited: false, needsReview: segment.needsReview,
-      meta: .new(at: now, by: device))
+      meta: .new(at: now, by: device), rateSetByHand: false)
   }
 }

@@ -28,7 +28,7 @@ import Testing
     Stretch(
       id: testID(n), sessionID: session, target: A, kind: kind, start: at(from), end: at(to),
       timeZoneID: la, paid: kind == .work, hourlyRate: 40, source: .timer, edited: false,
-      needsReview: false, meta: meta(at(to)))
+      needsReview: false, meta: meta(at(to)), rateSetByHand: false)
   }
 
   private func resolve(

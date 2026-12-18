@@ -64,6 +64,15 @@ import Testing
       cs.changes[0].after.meta.modifiedAt == now && cs.changes[0].after.meta.modifiedBy == deviceB)
   }
 
+  @Test func anAddedStretchIsPricedByTheRateBookNotSetByHand() throws {
+    let cs = try Timesheet.apply(
+      .add(target: A, kind: .work, start: at("12:00"), end: at("12:30"), timeZoneID: la), to: day,
+      context: ctx)
+    let added = try #require(cs.changes.first?.after)
+    #expect(added.hourlyRate == 50 && added.paid)  // job A's rate from 10:30
+    #expect(!added.rateSetByHand)
+  }
+
   @Test func addingInsideAStretchSplitsIt() throws {
     let cs = try Timesheet.apply(
       .add(target: B, kind: .work, start: at("09:20"), end: at("09:40"), timeZoneID: la), to: day,

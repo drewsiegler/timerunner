@@ -204,7 +204,7 @@ private struct EditSession {
         id: context.makeID(), sessionID: nil, target: target, kind: kind, start: start, end: end,
         timeZoneID: timeZoneID, paid: price.paid, hourlyRate: price.hourlyRate, source: .manual,
         edited: false, needsReview: false,
-        meta: RecordMeta.new(at: context.now, by: context.device))
+        meta: RecordMeta.new(at: context.now, by: context.device), rateSetByHand: false)
       place(stretch)
       return stretch.id
 

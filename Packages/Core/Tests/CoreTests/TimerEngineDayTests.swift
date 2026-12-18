@@ -55,6 +55,15 @@ import Testing
     #expect(a.minute(a.snapshot(at: 10).nextTransitionAt) == 25)
     #expect(a.minute(a.snapshot(at: 33).nextTransitionAt) == 60)
   }
+  @Test func aTimerStretchIsNotSetByHand() throws {
+    let sc = Scenario(steps: [step(0, start(A))])
+    let settled = try #require(sc.snapshot(at: 27).segments.first)
+    let stretch = try #require(
+      Stretch(
+        settled: settled, price: Price(hourlyRate: 40, paid: true), now: sc.date(27),
+        device: deviceA))
+    #expect(stretch.hourlyRate == 40 && !stretch.rateSetByHand)
+  }
   @Test func clampAndMaterialize() throws {
     let sc = Scenario(steps: [step(0, start(A))])
     let s = sc.snapshot(at: 27)
