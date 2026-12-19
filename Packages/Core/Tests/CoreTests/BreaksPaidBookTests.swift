@@ -119,4 +119,49 @@ import Testing
     #expect(!pays(book, at: "2026-12-16T21:00:00Z"))
     #expect(pays(book, at: "2027-01-01T08:00:00Z"))
   }
+
+  // MARK: Pricing
+
+  /// Job A pays 50 an hour from the beginning. Job B has no rate.
+  var rates: RateBook {
+    RateBook([
+      RatePeriod(
+        id: testID(0x50), owner: .job(jobA), effectiveFrom: nil, hourlyRate: 50,
+        meta: meta(iso("2026-01-01T00:00:00Z")))
+    ])
+  }
+
+  @Test func aBreakIsJudgedByTheSettingAtItsStart() {
+    let book = BreaksPaidBook([
+      entry(1, from: nil, false), entry(2, from: "2026-12-16T20:00:00Z", true),
+    ])
+    #expect(
+      Pricing.price(
+        kind: .breakTime, target: A, start: iso("2026-12-16T19:59:59Z"), rates: rates,
+        breaksPaid: book) == Price(hourlyRate: 50, paid: false))
+    #expect(
+      Pricing.price(
+        kind: .breakTime, target: A, start: iso("2026-12-16T20:00:00Z"), rates: rates,
+        breaksPaid: book) == Price(hourlyRate: 50, paid: true))
+  }
+
+  @Test func aPayingSettingDoesNotPayABreakWithoutARate() {
+    let book = BreaksPaidBook([entry(1, jobB, from: nil, true)])
+    #expect(
+      Pricing.price(
+        kind: .breakTime, target: B, start: iso("2026-12-16T20:00:00Z"), rates: rates,
+        breaksPaid: book) == Price(hourlyRate: nil, paid: false))
+  }
+
+  @Test func workAndOverrunIgnoreTheSetting() {
+    let start = iso("2026-12-16T20:00:00Z")
+    for book in [breaksPaidBook(paid: jobA), breaksPaidBook()] {
+      #expect(
+        Pricing.price(kind: .work, target: A, start: start, rates: rates, breaksPaid: book)
+          == Price(hourlyRate: 50, paid: true))
+      #expect(
+        Pricing.price(kind: .breakOverrun, target: A, start: start, rates: rates, breaksPaid: book)
+          == Price(hourlyRate: 50, paid: false))
+    }
+  }
 }

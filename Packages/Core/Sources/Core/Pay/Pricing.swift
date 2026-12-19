@@ -13,15 +13,19 @@ public struct Price: Hashable, Sendable {
 }
 
 public enum Pricing {
-  /// Prices a stretch by the rate in effect at `start`. The rate is returned even when unpaid.
+  /// Prices a stretch by the rate in effect at `start`. The rate is returned even when unpaid. A
+  /// break is paid only if it has a rate and the job paid for breaks at `start`.
   public static func price(
-    kind: Stretch.Kind, target: WorkTarget, start: Date, rates: RateBook, breaksPaid: Bool
+    kind: Stretch.Kind, target: WorkTarget, start: Date, rates: RateBook,
+    breaksPaid: BreaksPaidBook
   ) -> Price {
     let rate = rates.rate(for: target, at: start)
     let hasRate = rate != nil
     switch kind {
     case .work: return Price(hourlyRate: rate, paid: hasRate)
-    case .breakTime: return Price(hourlyRate: rate, paid: hasRate && breaksPaid)
+    case .breakTime:
+      let paysForBreaks = breaksPaid.paysForBreaks(jobID: target.jobID, at: start)
+      return Price(hourlyRate: rate, paid: hasRate && paysForBreaks)
     case .breakOverrun: return Price(hourlyRate: rate, paid: false)
     }
   }

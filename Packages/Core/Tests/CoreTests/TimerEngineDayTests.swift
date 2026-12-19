@@ -140,7 +140,7 @@ import Testing
     ])
     let price = Pricing.price(
       kind: overrun.kind, target: overrun.target, start: overrun.start, rates: book,
-      breaksPaid: true)
+      breaksPaid: breaksPaidBook(paid: overrun.target.jobID))
     let stretch = try #require(
       Stretch(settled: overrun, price: price, now: sc.date(40), device: deviceA))
     #expect(stretch.kind == .breakOverrun && !stretch.paid && stretch.amount == 0)

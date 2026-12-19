@@ -42,7 +42,7 @@ import Testing
 
   func context(lockedFrom: Date? = nil, now: Date? = nil) -> EditContext {
     EditContext(
-      rates: rates, breaksPaid: [jobA: true, jobB: false], lockedFrom: lockedFrom,
+      rates: rates, breaksPaid: breaksPaidBook(paid: jobA), lockedFrom: lockedFrom,
       now: now ?? self.now, device: deviceB, makeID: sequentialIDs(from: 101))
   }
 
@@ -481,7 +481,7 @@ import Testing
     // Editing only the end keeps the price. Editing the start re-prices at the new start (D6),
     // and there the backdated period applies.
     let editing = EditContext(
-      rates: history, breaksPaid: [jobA: true, jobB: false], lockedFrom: nil, now: now,
+      rates: history, breaksPaid: breaksPaidBook(paid: jobA), lockedFrom: nil, now: now,
       device: deviceB, makeID: sequentialIDs(from: 101))
     let endOnly = try Timesheet.apply(
       .setTimes(id: saved.id, start: saved.start, end: at("10:30")), to: [saved], context: editing)

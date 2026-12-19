@@ -37,7 +37,7 @@ import Testing
     shortBreak: TimeInterval = 300, firstID: Int = 101, with book: RateBook? = nil
   ) -> EditContext {
     EditContext(
-      rates: book ?? rates, breaksPaid: [jobA: true, jobB: false], lockedFrom: nil, now: now,
+      rates: book ?? rates, breaksPaid: breaksPaidBook(paid: jobA), lockedFrom: nil, now: now,
       device: deviceB, shortBreak: shortBreak, makeID: sequentialIDs(from: firstID))
   }
 
@@ -382,7 +382,7 @@ import Testing
 
   @Test func theShortBreakSettingDefaultsToThePomodoroDefault() {
     let plain = EditContext(
-      rates: rates, breaksPaid: [:], lockedFrom: nil, now: now, device: deviceB,
+      rates: rates, breaksPaid: breaksPaidBook(), lockedFrom: nil, now: now, device: deviceB,
       makeID: sequentialIDs(from: 1))
     #expect(plain.shortBreak == PomodoroSettings.standard.shortBreak)
     #expect(plain.shortBreak == 300)

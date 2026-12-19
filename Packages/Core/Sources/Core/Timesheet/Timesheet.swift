@@ -84,8 +84,9 @@ public enum TimesheetError: Error, Hashable, Sendable {
 
 public struct EditContext: Sendable {
   public var rates: RateBook
-  /// Whether breaks are paid, by job ID. A missing job counts as false.
-  public var breaksPaid: [UUID: Bool]
+  /// The break-pay history. A stretch is judged by the setting in effect at its start, and a job
+  /// with no entry in effect there does not pay for breaks.
+  public var breaksPaid: BreaksPaidBook
   /// The running timer's unsettled time starts here. No edit may end after it.
   public var lockedFrom: Date?
   public var now: Date
@@ -96,7 +97,7 @@ public struct EditContext: Sendable {
   public var makeID: @Sendable () -> UUID
 
   public init(
-    rates: RateBook, breaksPaid: [UUID: Bool], lockedFrom: Date?, now: Date, device: DeviceID,
+    rates: RateBook, breaksPaid: BreaksPaidBook, lockedFrom: Date?, now: Date, device: DeviceID,
     shortBreak: TimeInterval = PomodoroSettings.standard.shortBreak,
     makeID: @escaping @Sendable () -> UUID
   ) {
@@ -111,7 +112,7 @@ public struct EditContext: Sendable {
 }
 
 /// Hand edits to saved stretches. Stretches never overlap, time never lands on the wrong job,
-/// and a stretch is priced only by the rate in effect at its start.
+/// and a stretch is priced only by the rate and the break-pay setting in effect at its start.
 ///
 /// A break made by hand is capped (spec 5.4). That is a break an edit adds (`add`), whose times it
 /// changes (`setTimes`), that work or an overrun is turned into (`setKind`), or that two breaks are
@@ -249,7 +250,9 @@ private struct EditSession {
       var stretch = try live(id)
       guard kind != stretch.kind else { return id }
       stretch.kind = kind
-      stretch.paid = isPaid(kind: kind, hasRate: stretch.hourlyRate != nil, target: stretch.target)
+      stretch.paid = isPaid(
+        kind: kind, hasRate: stretch.hourlyRate != nil, target: stretch.target, start: stretch.start
+      )
       stretch.edited = true
       // Work or an overrun turned into a break is a break made by hand: the cap applies.
       if kind == .breakTime {
@@ -281,7 +284,9 @@ private struct EditSession {
       guard hourlyRate != stretch.hourlyRate || !stretch.rateSetByHand else { return id }
       stretch.hourlyRate = hourlyRate
       stretch.rateSetByHand = true
-      stretch.paid = isPaid(kind: stretch.kind, hasRate: hourlyRate != nil, target: stretch.target)
+      stretch.paid = isPaid(
+        kind: stretch.kind, hasRate: hourlyRate != nil, target: stretch.target, start: stretch.start
+      )
       stretch.edited = true
       save(stretch)
       return id
@@ -407,14 +412,15 @@ private struct EditSession {
 
   // MARK: Pricing
 
-  private func breaksPaid(_ target: WorkTarget) -> Bool {
-    context.breaksPaid[target.jobID] ?? false
+  /// Whether the job paid for breaks when a stretch starting at `start` began.
+  private func paysForBreaks(_ target: WorkTarget, at start: Date) -> Bool {
+    context.breaksPaid.paysForBreaks(jobID: target.jobID, at: start)
   }
 
-  private func isPaid(kind: Stretch.Kind, hasRate: Bool, target: WorkTarget) -> Bool {
+  private func isPaid(kind: Stretch.Kind, hasRate: Bool, target: WorkTarget, start: Date) -> Bool {
     switch kind {
     case .work: return hasRate
-    case .breakTime: return hasRate && breaksPaid(target)
+    case .breakTime: return hasRate && paysForBreaks(target, at: start)
     case .breakOverrun: return false
     }
   }
@@ -422,7 +428,7 @@ private struct EditSession {
   private func price(kind: Stretch.Kind, target: WorkTarget, start: Date) -> Price {
     Pricing.price(
       kind: kind, target: target, start: start, rates: context.rates,
-      breaksPaid: breaksPaid(target))
+      breaksPaid: context.breaksPaid)
   }
 
   // MARK: Breaks made by hand

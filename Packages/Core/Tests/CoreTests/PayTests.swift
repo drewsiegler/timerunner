@@ -58,25 +58,27 @@ import Testing
 
   @Test func pricingByKind() {
     let t = iso("2026-12-16T21:00:00Z")
+    let pays = breaksPaidBook(paid: jobA, jobB)
+    let doesNotPay = breaksPaidBook()
     #expect(
-      Pricing.price(kind: .work, target: A, start: t, rates: book, breaksPaid: false)
+      Pricing.price(kind: .work, target: A, start: t, rates: book, breaksPaid: doesNotPay)
         == Price(hourlyRate: 50, paid: true))
     #expect(
-      Pricing.price(kind: .breakTime, target: A, start: t, rates: book, breaksPaid: true)
+      Pricing.price(kind: .breakTime, target: A, start: t, rates: book, breaksPaid: pays)
         == Price(hourlyRate: 50, paid: true))
     #expect(
-      Pricing.price(kind: .breakTime, target: A, start: t, rates: book, breaksPaid: false)
+      Pricing.price(kind: .breakTime, target: A, start: t, rates: book, breaksPaid: doesNotPay)
         == Price(hourlyRate: 50, paid: false))
     #expect(
-      Pricing.price(kind: .breakOverrun, target: A, start: t, rates: book, breaksPaid: true)
+      Pricing.price(kind: .breakOverrun, target: A, start: t, rates: book, breaksPaid: pays)
         == Price(hourlyRate: 50, paid: false))
     #expect(
-      Pricing.price(kind: .work, target: B, start: t, rates: book, breaksPaid: true)
+      Pricing.price(kind: .work, target: B, start: t, rates: book, breaksPaid: pays)
         == Price(hourlyRate: nil, paid: false))
     let zero = RateBook([period(12, .job(jobC), from: nil, 0)])
     #expect(
       Pricing.price(
-        kind: .work, target: WorkTarget(jobID: jobC), start: t, rates: zero, breaksPaid: false)
-        == Price(hourlyRate: 0, paid: true))
+        kind: .work, target: WorkTarget(jobID: jobC), start: t, rates: zero,
+        breaksPaid: doesNotPay) == Price(hourlyRate: 0, paid: true))
   }
 }
