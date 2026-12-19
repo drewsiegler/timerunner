@@ -147,6 +147,88 @@ import Testing
     )
   }
 
+  // MARK: Formula guard (Q13)
+
+  @Test(arguments: [
+    // The six scalars that make a spreadsheet read a cell as a formula, first in the text.
+    ("=SUM(A1:A9)", "'=SUM(A1:A9)"),
+    ("+1 555 0100", "'+1 555 0100"),
+    ("-5 degrees", "'-5 degrees"),
+    ("@handle", "'@handle"),
+    ("\tindented", "'\tindented"),
+    ("\rreturned", "\"'\rreturned\""),  // the CR needs the quotes as well
+    ("=", "'="),  // a trigger and nothing else
+    // A trigger first in a name that has to be quoted anyway: the apostrophe goes inside the quotes.
+    ("=1,2", "\"'=1,2\""),
+    ("-say \"hi\"", "\"'-say \"\"hi\"\"\""),
+    ("@line\nbreak", "\"'@line\nbreak\""),
+    // Swift reads "=" plus an accent, and "\r\n", each as one Character that is neither "=" nor
+    // "\r", so only a scan of the scalars finds the trigger.
+    ("=\u{301}x", "'=\u{301}x"),
+    ("\r\nx", "\"'\r\nx\""),
+  ])
+  func aNameThatStartsLikeAFormulaGetsAnApostrophe(name: String, field: String) {
+    #expect(
+      body([row(job: name)])
+        == "2026-12-16,13:00,13:25,-08:00,\(field),Grant writing,Budget narrative,work,25.00,yes,40.00,16.67,no,timer,\r\n"
+    )
+  }
+
+  @Test(arguments: [
+    "Job A", "A=B", "007", "3-D printing", "O'Brien", "Zo\u{EB}",  // a letter or a digit first
+    "x=1", "a+b", "a-b", "me@work", "tab\there",  // a trigger, but not first
+    " =padded", " -1", " +1", " @x",  // a space first: nothing is trimmed, so nothing is guarded
+    "'=quoted", "'+1", "'-1", "'@x", "'",  // an apostrophe first
+  ])
+  func aNameThatDoesNotStartLikeAFormulaIsUntouched(name: String) {
+    #expect(
+      body([row(job: name)])
+        == "2026-12-16,13:00,13:25,-08:00,\(name),Grant writing,Budget narrative,work,25.00,yes,40.00,16.67,no,timer,\r\n"
+    )
+  }
+
+  @Test func missingAndEmptyTextStayEmptyCells() {
+    #expect(
+      body([row(project: nil, subTask: nil, todoist: nil)])
+        == "2026-12-16,13:00,13:25,-08:00,Job A,,,work,25.00,yes,40.00,16.67,no,timer,\r\n")
+    #expect(
+      body([row(job: "", project: "", subTask: "", todoist: "")])
+        == "2026-12-16,13:00,13:25,-08:00,,,,work,25.00,yes,40.00,16.67,no,timer,\r\n")
+  }
+
+  @Test(arguments: ["job", "project", "subtask", "todoist_task"])
+  func theGuardAppliesToEachOfTheFourTextColumns(column: String) {
+    // Only the named column holds a formula; the other three hold plain text and must not change.
+    func typed(_ name: String) -> String { name == column ? "=1+1" : "plain" }
+    func shown(_ name: String) -> String { name == column ? "'=1+1" : "plain" }
+    let r = row(
+      job: typed("job"), project: typed("project"), subTask: typed("subtask"),
+      todoist: typed("todoist_task"))
+    #expect(
+      body([r])
+        == "2026-12-16,13:00,13:25,-08:00,\(shown("job")),\(shown("project")),\(shown("subtask")),work,25.00,yes,40.00,16.67,no,timer,\(shown("todoist_task"))\r\n"
+    )
+  }
+
+  @Test func theNumberColumnsAreNeverGuarded() {
+    // The figures of the spec example row, beside four names that all get the apostrophe. The tz
+    // column starts with "-" here, and it is no more a name than the numbers are.
+    #expect(
+      body([row(job: "=a", project: "+b", subTask: "-c", todoist: "@d")])
+        == "2026-12-16,13:00,13:25,-08:00,'=a,'+b,'-c,work,25.00,yes,40.00,16.67,no,timer,'@d\r\n"
+    )
+    // A rate typed with a minus sign, and an end before the start, put "-" first in the rate,
+    // amount and minutes columns. A number that begins with "-" stays a number.
+    #expect(
+      body([row(rate: -5)])
+        == "2026-12-16,13:00,13:25,-08:00,Job A,Grant writing,Budget narrative,work,25.00,yes,-5.00,-2.08,no,timer,\r\n"
+    )
+    #expect(
+      body([row(from: "2026-12-16T21:25:00Z", to: "2026-12-16T21:00:00Z")])
+        == "2026-12-16,13:25,13:00,-08:00,Job A,Grant writing,Budget narrative,work,-25.00,yes,40.00,-16.67,no,timer,\r\n"
+    )
+  }
+
   // MARK: Columns
 
   @Test func unpaidJobMissingNamesAndTodoist() {

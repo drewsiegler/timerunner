@@ -25,7 +25,9 @@ public struct CSVRow: Hashable, Sendable {
 /// Formats stretches as the CSV export (spec §5.7). It only formats: time, pay and the local date
 /// come from `Stretch`, clock text from `LocalTime`, and every number from `Money.csvString`. The
 /// report total is rounded once and each CSV row is rounded on its own, so the CSV amount column
-/// can differ from the total by a few cents.
+/// can differ from the total by a few cents. A name or Todoist task that starts with `=`, `+`, `-`,
+/// `@`, a tab or a carriage return goes out with an apostrophe in front, so a spreadsheet shows it
+/// as text and never runs it as a formula; no other column is changed.
 public enum CSVWriter {
   /// The header line, without its line ending.
   public static let header =
@@ -77,22 +79,36 @@ public enum CSVWriter {
   }
 
   /// A text field, quoted when it holds a comma, a double quote, CR or LF, with its quotes doubled.
+  /// Before that, text whose first scalar is `=`, `+`, `-`, `@`, a tab or a carriage return gets an
+  /// apostrophe in front, so a spreadsheet shows it as text instead of running it as a formula.
   /// Any other text goes out as it is. The scan reads Unicode scalars, not `Character`s, because
   /// Swift counts "\r\n" as one Character that is neither "\r" nor "\n", and a combining mark after
   /// a comma or quote fuses with it.
   private static func field(_ text: String?) -> String {
     guard let text else { return "" }
-    let mustQuote = text.unicodeScalars.contains { scalar in
+    let shown = startsLikeFormula(text) ? "'" + text : text
+    let mustQuote = shown.unicodeScalars.contains { scalar in
       scalar == "," || scalar == "\"" || scalar == "\r" || scalar == "\n"
     }
-    guard mustQuote else { return text }
+    guard mustQuote else { return shown }
     var quoted = String.UnicodeScalarView()
     quoted.append("\"")
-    for scalar in text.unicodeScalars {
+    for scalar in shown.unicodeScalars {
       if scalar == "\"" { quoted.append(scalar) }
       quoted.append(scalar)
     }
     quoted.append("\"")
     return String(quoted)
+  }
+
+  /// True when a spreadsheet would read a cell with this text as a formula: its first scalar is
+  /// `=`, `+`, `-`, `@`, a tab or a carriage return. Empty text and text that starts with a space,
+  /// a letter, a digit or an apostrophe are not.
+  private static func startsLikeFormula(_ text: String) -> Bool {
+    guard let first = text.unicodeScalars.first else { return false }
+    switch first {
+    case "=", "+", "-", "@", "\t", "\r": return true
+    default: return false
+    }
   }
 }
