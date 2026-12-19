@@ -239,6 +239,51 @@ import Testing
     #expect(cells == ["3.33", "3.34", "3.34"])
   }
 
+  @Test(arguments: [200, 500])
+  func aLongReportOnAHalfCentRoundsUp(stretchCount: Int) {
+    // A long run of repeating amounts, built so that the exact total is on a half cent. At $100 an
+    // hour one millisecond is 1/36,000 dollar, so a total of T ms is on a half cent exactly when T
+    // is 180 times an odd number (T mod 360 = 180). A length that is not a multiple of 9 ms gives
+    // an amount that repeats for ever, and a Decimal keeps only 38 digits, so each addition drops
+    // what does not fit and the sum ends a hair under the tie. After this many additions that
+    // shortfall is more than the 5e-31 that a rounding to 30 places can tell from the tie, and a
+    // first rounding that narrow puts the cent one low. The lengths come from a formula, not from
+    // chance, so every run builds the same report, and the last stretch is padded by 0 to 359 ms
+    // to put the total on the tie. They run back to back from Monday midnight, so none overlap.
+    let fiveMinutes: Millis = 300_000
+    let others = (0..<stretchCount - 1).map { fiveMinutes + Millis($0) * 7_919 % 60_013 }
+    let beforePadding = others.reduce(0, +) + fiveMinutes
+    let padding = ((180 - beforePadding) % 360 + 360) % 360
+    let lengths = others + [fiveMinutes + padding]
+    let totalMillis = lengths.reduce(0, +)
+    #expect(totalMillis % 360 == 180)  // the premise: the exact total is on a half cent
+
+    var cursor = iso("2026-12-14T08:00:00Z").millis  // Monday 00:00 in Los Angeles (UTC-8)
+    var stretches: [Stretch] = []
+    for (i, length) in lengths.enumerated() {
+      let start = Date(millis: cursor)
+      cursor += length
+      stretches.append(
+        Stretch(
+          id: testID(0x400 + i), sessionID: nil, target: A, kind: .work, start: start,
+          end: Date(millis: cursor), timeZoneID: la, paid: true, hourlyRate: 100, source: .timer,
+          edited: false, needsReview: false, meta: meta(start), rateSetByHand: false))
+    }
+    let report = build(.week(containing: dec14, firstWeekday: 2), stretches)
+    #expect(report.totals.workMillis == totalMillis)  // every stretch is in the week
+
+    let cents = (totalMillis / 180 + 1) / 2  // the cents a tie rounds up to
+    let tie = Decimal(2 * cents - 1) / 200  // the exact total, in dollars
+    let whatThirtyPlacesHide = Decimal(sign: .plus, exponent: -31, significand: 5)
+    // The premise: the sum is under the tie by more than a rounding to 30 places can hide.
+    #expect(tie - report.totals.earnings > whatThirtyPlacesHide)
+
+    #expect(Money.rounded(report.totals.earnings) == Decimal(cents) / 100)
+    let remainder = cents % 100
+    let text = "\(cents / 100)." + (remainder < 10 ? "0" : "") + "\(remainder)"
+    #expect(Money.csvString(report.totals.earnings) == text)
+  }
+
   // MARK: Which records count
 
   @Test func rangeUsesLocalDate() {

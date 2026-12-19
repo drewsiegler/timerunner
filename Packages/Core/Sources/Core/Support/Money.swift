@@ -11,15 +11,16 @@ public enum Money {
 
   /// Rounds half away from zero.
   ///
-  /// The value is first rounded to 30 decimal places. A `Decimal` keeps only 38 digits, so a
-  /// repeating amount, or a sum of them, can end a hair under an exact half cent (10.00499...9 for
-  /// exactly 10.005), and that last digit must not decide the cent. Thirty places is safe the other
-  /// way too: a pay amount is a whole number over 3,600,000 times a power of ten, so it is either
-  /// exactly on a half cent or many orders of magnitude further from one than that.
+  /// The value is first rounded to 24 decimal places (or `scale`, if more), so a total that is
+  /// exactly on a half cent still rounds up. A `Decimal` keeps only 38 digits, so a repeating
+  /// amount, or a sum of them, can end a hair under it (10.00499...9 for exactly 10.005), and the
+  /// gap grows with every addition: over a few hundred stretches it can pass the 5e-31 that 30
+  /// places hide, yet at 20,000 it stayed inside the 5e-25 that 24 hide. A pay amount at a rate
+  /// with up to four decimals is at least 2.8e-11 dollars from a half cent unless it is on one.
   public static func rounded(_ value: Decimal, scale: Int = 2) -> Decimal {
     var input = value
     var guarded = Decimal()
-    NSDecimalRound(&guarded, &input, max(30, scale), .plain)
+    NSDecimalRound(&guarded, &input, max(24, scale), .plain)
     var output = Decimal()
     NSDecimalRound(&output, &guarded, scale, .plain)
     return output
