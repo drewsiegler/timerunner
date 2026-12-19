@@ -1,38 +1,60 @@
 # Phase 1 decisions: what was decided for you, and what is still yours
 
-This is the record of every call made on your behalf while phase 1 (`Packages/Core`) was built on the `phase-1-core` branch: the 41 commits after 35ee07e, up to 52f65a3, as of 2026-12-18. The record itself and the half-cent rounding fix (e99cb1f, Ruling 57) come after those 41 and are not counted in them. The build ran under one rule: small decisions could be made for you, as long as each was written down. If anything here is wrong for you, say so and it gets reworked. Nothing has been pushed.
+This is the record of every call made on your behalf while phase 1 (`Packages/Core`) was built on the `phase-1-core` branch: the 41 commits after 35ee07e, up to 52f65a3, as of 2026-12-18. The record itself, the half-cent rounding fix (e99cb1f, Ruling 57) and the changes made from your answers of 2026-12-18 (335239d, 48ab9a5 and b51a094, plus the docs commit that records them) come after those 41 and are not counted in them. The build ran under one rule: small decisions could be made for you, as long as each was written down. If anything here is wrong for you, say so and it gets reworked. Nothing has been pushed.
 
 ## Read this first
 
 - **What phase 1 built:** `Core`, the part of TimeRunner with no screens, in pure Swift. It holds the timer and Pomodoro engine, the Mac walk-away rules, pay with rate history, timesheet edits with undo, the sync merge rules, the CSV writer and the report totals.
-- **How well it is tested:** 257 tests in 19 suites pass (`swift test --package-path Packages/Core`).
+- **How well it is tested:** 275 tests in 19 suites pass (`swift test --package-path Packages/Core`).
 - **Words used here:** a *stretch* is one saved piece of tracked time. A *chime* ends a work interval or a break. *Keep going* is the answer to a break chime that says you are still working. An *overrun* is time left running after a break should have ended; it is never paid. A *walk-away* is the Mac noticing that you have been away from the keyboard for 10 minutes or more and asking what that time was.
 - **Six decisions touch your money or your time rules** (each names the section where it lives):
   1. **Half-cent rounding (Ruling 57).** A report of about 50 or more stretches could show a total one cent low. Done: applied at your word on 2026-12-18, by changing one number and adding a test (built in e99cb1f). Its entry stays under *Open questions for you*.
-  2. **Pay for breaks (Q2, Q3).** The "breaks are paid" switch has no history, and hand-edited breaks are not capped. See *Open questions for you*.
+  2. **Pay for breaks (Q2, Q3).** The "breaks are paid" switch has no history (Q2, still open). Hand-edited breaks are not capped yet: you answered on 2026-12-18 that they are paid for at most 60 minutes (Q3), and that is built after the weekly usage reset on 2026-12-22. See *Answers from Drew on 2026-12-18* and *Open questions for you*.
   3. **When a stretch is re-priced (your Q8 and Q9 answers).** Moving a stretch's start re-prices it at its new date, and a rate you set by hand stays. A rate-book change never touches saved stretches. See *Decisions you already made*.
   4. **An overrun is never paid, and `Core` enforces it itself (Ruling 45).** See *Rulings: Overrun, breaks and switching*.
   5. **Undo can be refused (Rulings 44 and 54).** An undo that would put time back into the future, or on top of the running timer, stops with an error, because it would bill the same hours twice. See *Rulings: Edits, undo and overlaps*.
-  6. **Two devices editing one stretch (your Q11 answer, "Group them").** Job, project, sub-task, work or break, rate, hand-set flag, paid flag and start time win together as one set. Overlaps after a sync (Q12) are still open. See *Decisions you already made* and *Open questions for you*.
+  6. **Two devices editing one stretch (your Q11 answer, "Group them").** Job, project, sub-task, work or break, rate, hand-set flag, paid flag and start time win together as one set. For overlaps after a sync (Q12) you answered that both stretches are flagged "needs review" and nothing is trimmed; phase 3 builds it. See *Decisions you already made* and *Answers from Drew on 2026-12-18*.
 - **Later phases:** what phases 2 and 3 must remember is in the phase 2 plan (`docs/superpowers/plans/2026-12-17-phase-2-iphone-and-mac.md`), under "Carried forward from phase 1".
 - **Status words:** *built in* plus a short commit ID on this branch; *parked* (decided to leave it, usually for a later phase); *open question* (waiting for you); *changed by Ruling N*.
 
+## Answers from Drew on 2026-12-18
+
+On 2026-12-18 you answered the open questions. Here is each answer, what happened to it, and where it stands. The full text of each question, with your answer added, is under *Open questions for you*.
+
+| Item | Your answer | What happened | Status |
+|---|---|---|---|
+| Ruling 57 (half-cent rounding) | "Apply before merging" | The first rounding in `Money.rounded` is now to 24 places, and a new test builds reports of 200 and 500 stretches. | built in e99cb1f |
+| Q1 (late Keep going) | "default" | Kept as built. | recorded; no change |
+| Q4 (walk-away "make it a break") | "default" | Kept as built. | recorded; no change |
+| Q6 (unanswered walk-aways) | "default" | Kept as built. | recorded; no change |
+| N1 (walk-away near midnight) | "default" | Kept as built. | recorded; no change |
+| Q14 (CSV rows and the report total) | "default" | Kept as built; the code comments say the two can differ by a few cents. | recorded; no change |
+| Q15 (a rate that changes at midnight) | "default" | Kept as built. | recorded; no change |
+| Q2 (the "breaks are paid" switch has no history) | "Tempted to say give switch a history", with two questions first (below) | Not decided. | open; waiting for you |
+| Q3 (hand-edited breaks are not capped) | "cap at 60 minutes" | A break made by hand (its times edited by hand, work turned into a break, or a break added by hand) is paid for at most 60 minutes, and anything past that is unpaid overrun time. You then chose to build it after the weekly usage reset. The rule is in spec §5.4 and the phase 2 plan; the planned shape is Ruling 63. | recorded; waiting to be built after 2026-12-22 (7 PM Pacific) |
+| Q5 (stop during an overrun) | "drop, too" | A stop during an overrun now drops the overrun, as the 30-minute auto-end does, so the session ends where the break was scheduled to end (Ruling 62). | built in b51a094 |
+| Q10 ("use the rate book again") | "make the edit" | The new edit `TimesheetEdit.useRateBook` clears the hand-set flag and prices the stretch from the rate book at its start; undo brings the hand-set rate back (Ruling 61). | built in 48ab9a5 |
+| Q12 (overlaps after two devices sync) | "flag-both" | When a sync leaves neighboring stretches overlapping, both are flagged "needs review" and nothing is trimmed. It is written into spec §6, CLAUDE.md and the phase 2 plan. | recorded; waiting for phase 3 to build it |
+| Q13 (a guard for CSV formulas) | "write prefix for applicable formulas" | The CSV writer puts an apostrophe in front of job, project, sub-task and Todoist task text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return (Ruling 60). | built in 335239d |
+
+**Your two questions on Q2, and the answers you were given in chat.** On whether same-day rates for different projects would clash with a history: they would not, because the "breaks are paid" switch belongs to the job while rates belong to a job or a project, so a history would be looked up by job and start date, separately from the rate. On the cost: a real history would take about 45 to 55 points of the 5-hour usage allowance (6 to 7% of the weekly one), freezing the paid flag when a stretch is edited would take about a quarter of that (10 to 15 points), and keeping today's behavior would take nothing; you have not chosen yet.
+
 ## Open questions for you
 
-Most money-relevant first. Each gives the question in plain words, the default that is built now, and what changes if you answer differently.
+Most money-relevant first. Each gives the question in plain words, the default that is built now, and what changes if you answer differently. On 2026-12-18 you answered every question here except Q2 and the Q9 extras; each entry keeps its original text, with your answer added in brackets and in its status line.
 
 | Item | Topic | State |
 |---|---|---|
 | Ruling 57 | Half-cent rounding on big reports | done: applied at your word (e99cb1f) |
-| Q2 and its wrinkle | The "breaks are paid" switch has no history | open; default built |
-| Q3 | Hand-edited breaks are not capped | open; default built |
-| Q14 | CSV rows and the report total can differ by cents | open; default built |
-| Q15 | A rate that changes exactly at midnight | open; default built |
-| Q12 | Overlaps after two devices sync | open; not built (phase 3) |
-| Q1, Q4, Q5, Q6 | How time is counted: late Keep going, walk-away break, stop in an overrun, unanswered walk-away | open; defaults built |
-| N1 | Walk-away near midnight | open; default in place |
-| Q10 | An edit to "use the rate book again" | open; not built |
-| Q13 | A guard for CSV formulas | open; not built |
+| Q2 and its wrinkle | The "breaks are paid" switch has no history | open; default built (you asked two questions on 2026-12-18) |
+| Q3 | Hand-edited breaks are not capped | answered 2026-12-18: cap at 60 minutes; not built yet (after 2026-12-22) |
+| Q14 | CSV rows and the report total can differ by cents | answered 2026-12-18: keep the default |
+| Q15 | A rate that changes exactly at midnight | answered 2026-12-18: keep the default |
+| Q12 | Overlaps after two devices sync | answered 2026-12-18: flag both; to be built in phase 3 |
+| Q1, Q4, Q5, Q6 | How time is counted: late Keep going, walk-away break, stop in an overrun, unanswered walk-away | answered 2026-12-18: Q1, Q4 and Q6 keep the defaults; Q5 drops the overrun (built in b51a094) |
+| N1 | Walk-away near midnight | answered 2026-12-18: keep the default |
+| Q10 | An edit to "use the rate book again" | answered 2026-12-18: make the edit (built in 48ab9a5) |
+| Q13 | A guard for CSV formulas | answered 2026-12-18: write the prefix (built in 335239d) |
 | Q9 extras | Three rules that went beyond your Q9 answer | told in chat; no reply yet (see *Notes*) |
 
 ### Ruling 57: a long report could show a total one cent low (fixed)
@@ -55,31 +77,31 @@ Most money-relevant first. Each gives the question in plain words, the default t
 
 **The Q2 wrinkle (Ruling 53, and the whole-branch review's M4).** Typing a rate a stretch already has still counts as setting the rate by hand. So the paid flag of an old break is worked out again from today's switch and can flip, and its amount changes with it. The one exception is a stretch already set by hand at that exact rate: that changes nothing. This follows Q2 as written, but it is surprising, because you typed the number the stretch already had. If you answer "the switch has a history" or "the same rate should change nothing", the test named `settingTheSameRateChangesNothing` is changed first.
 
-*Status:* open question Q2; default built.
+*Status:* open question Q2; default built. On 2026-12-18 you asked two questions instead of answering; see *Answers from Drew on 2026-12-18*.
 
 ### Q3: hand-edited breaks are not capped
 
-**Q3: Hand edits skip the break cap.** *The question:* breaks the timer records are paid only up to their scheduled length (spec §5.4), and the rest is unpaid overrun. A break whose times you edit by hand, or work you turn into a break, is not capped: the whole stretch is paid if the job pays for breaks. *Default built:* no cap on hand edits (Task 9, a7b5c68). *If you answer differently:* the plan names no alternative. A cap needs a length to cap at, and a hand-made break has no scheduled length, so the timesheet edits would have to invent one.
+**Q3: Hand edits skip the break cap.** *The question:* breaks the timer records are paid only up to their scheduled length (spec §5.4), and the rest is unpaid overrun. A break whose times you edit by hand, or work you turn into a break, is not capped: the whole stretch is paid if the job pays for breaks. *Default built:* no cap on hand edits (Task 9, a7b5c68) (answered by Drew 2026-12-18: cap at 60 minutes, so a break made by hand is paid for at most 60 minutes and the rest is unpaid overrun time; the 60 minutes is the length the timesheet edits use in place of a scheduled one). *If you answer differently:* the plan names no alternative. A cap needs a length to cap at, and a hand-made break has no scheduled length, so the timesheet edits would have to invent one.
 
-*Status:* open question Q3; default built.
+*Status:* answered by Drew 2026-12-18: cap at 60 minutes. Not built yet: it is built after the weekly usage reset on 2026-12-22 (7 PM Pacific), as the first job of the next batch. The rule is recorded in spec §5.4 and the phase 2 plan; the planned shape is Ruling 63. Until then the default above (no cap) stays in place.
 
 ### Q14: CSV rows and the report total can differ by cents
 
 **Q14: Rounding in the export.** *The question:* the report total is rounded once, but each CSV row is rounded on its own, so adding up the CSV's amount column can differ from the report's total by a few cents. Example: three 1-minute stretches at $25/h come to 1.26 in the CSV (0.42 three times) and 1.25 in the report. The CSV's rate column also shows two decimals, so a $12.345 rate prints as 12.35 while its amounts used 12.345. *Default built:* leave it as it is (the spec says round only for display and CSV, one row per stretch); the code comments now say so (22b2b3f). *If you answer differently:* the report would add up the rounded rows, so its total would match the CSV but could differ from the exact amount by a few cents, and the rate column could print the stored rate in full.
 
-*Status:* open question Q14; default built. (Recorded by Ruling 53; the whole-branch review's M1 is the rate-column part.)
+*Status:* answered by Drew 2026-12-18: keep the default; built as described. (Recorded by Ruling 53; the whole-branch review's M1 is the rate-column part.)
 
 ### Q15: a rate that changes exactly at midnight
 
 **Q15: Pricing across midnight.** *The question:* a timer session that runs across local midnight is saved in two pieces, and each piece is priced at the rate in effect at its own start. A hand edit that crosses midnight is also split, but both pieces copy the first piece's price. The two differ only when a rate changes exactly at a local midnight (a raise on 1 January): the timer pays the after-midnight piece at the new rate, while the hand edit pays both pieces at the old one. Which is right? *Default built:* both behave as just described. *If you answer differently:* one of the two paths changes so that they agree.
 
-*Status:* open question Q15; default built. (Recorded by Ruling 53; the whole-branch review's M5.)
+*Status:* answered by Drew 2026-12-18: keep the default; built as described. (Recorded by Ruling 53; the whole-branch review's M5.)
 
 ### Q12: overlaps after two devices sync
 
-**Q12: Two devices edit neighboring stretches at once.** *The question:* each edit is valid on its own device, but the synced result can overlap, and overlapping stretches bill twice. The spec is silent. A hand edit trims the neighbor and tells you (spec §5.6). Should sync do the same, or only flag both stretches "needs review"? Two more ways to the same problem (added by Ruling 53 and the whole-branch review's M9): a sync merge can leave a stretch that crosses local midnight (the start from one device, the end from the other), which a report then counts wholly on its start day; and a stretch you add by hand on one device can overlap a timer running on another, because the edit lock only knows the local timer. *Default built:* nothing. A merged stretch is not checked against its neighbors until phase 3 decides. *If you answer:* phase 3 builds the trim-and-tell, or the flag-both, after every merge.
+**Q12: Two devices edit neighboring stretches at once.** *The question:* each edit is valid on its own device, but the synced result can overlap, and overlapping stretches bill twice. The spec is silent. A hand edit trims the neighbor and tells you (spec §5.6). Should sync do the same, or only flag both stretches "needs review"? Two more ways to the same problem (added by Ruling 53 and the whole-branch review's M9): a sync merge can leave a stretch that crosses local midnight (the start from one device, the end from the other), which a report then counts wholly on its start day; and a stretch you add by hand on one device can overlap a timer running on another, because the edit lock only knows the local timer. *Default built:* nothing. A merged stretch is not checked against its neighbors until phase 3 decides. *If you answer:* phase 3 builds the trim-and-tell, or the flag-both, after every merge. (Answered by Drew 2026-12-18: flag both stretches "needs review" and trim nothing.)
 
-*Status:* open question Q12; not built (phase 3 plan item).
+*Status:* answered by Drew 2026-12-18: flag both. Recorded in spec §6, CLAUDE.md and the phase 2 plan. Not built: it is a phase 3 item, and `Core` has no function for it yet.
 
 ### Q1, Q4, Q5, Q6: how time is counted
 
@@ -87,37 +109,37 @@ These four come from the plan, with Q2 and Q3 above. The plan uses the default u
 
 **Q1: Late Keep going.** *The question:* Keep going comes after the chime but before the break's scheduled end. *Default built:* the break is cancelled, and the time since the chime counts as work. After the break's scheduled end, Keep going acts like Back (the button that ends a break and returns to work). *If you answer differently:* the plan names no alternative; the "late keep going" test cases change first, and then the engine rule behind them.
 
-*Status:* open question Q1; default built (Task 5, a5a7ccd).
+*Status:* answered by Drew 2026-12-18: keep the default; built (Task 5, a5a7ccd).
 
 **Q4: Walk-away "make it a break".** *The question:* when you come back from a Mac walk-away and say "make it a break", how is the idle time split? *Default built:* it becomes a break up to the short-break length (paid if the job pays for breaks), and the rest becomes unpaid overrun. *If you answer differently:* that split rule and its tests change.
 
-*Status:* open question Q4; default built (Task 8, 0d8dd33).
+*Status:* answered by Drew 2026-12-18: keep the default; built (Task 8, 0d8dd33).
 
-**Q5: Stop during an overrun.** *The question:* what happens to overrun time when you stop by hand? *Default built:* a manual stop keeps the overrun (unpaid) up to the stop. The 30-minute auto-end drops it, as the spec says. *If you answer differently:* the plan names no alternative; the obvious one is to drop the overrun on a manual stop too, so that time would vanish from the timesheet instead of showing as unpaid break time.
+**Q5: Stop during an overrun.** *The question:* what happens to overrun time when you stop by hand? *Default built:* a manual stop keeps the overrun (unpaid) up to the stop. The 30-minute auto-end drops it, as the spec says (answered by Drew 2026-12-18: drop it on a manual stop too, like the auto-end). *If you answer differently:* the plan names no alternative; the obvious one is to drop the overrun on a manual stop too, so that time would vanish from the timesheet instead of showing as unpaid break time.
 
-*Status:* open question Q5; default built (Task 5, a5a7ccd).
+*Status:* answered by Drew 2026-12-18: drop the overrun on a manual stop too; built in b51a094 (the default above was built in Task 5, a5a7ccd, and replaced).
 
 **Q6: Unanswered walk-aways.** *The question:* the spec says the app never decides on its own, so what if the session ends, or a second walk-away starts, before you answer? *Default built:* the idle time is kept as work and flagged "needs review", so it waits in the timesheet for your decision instead of vanishing. *If you answer differently:* the plan's alternative is to carry the question into the next session.
 
-*Status:* open question Q6; default built (Task 8, 0d8dd33).
+*Status:* answered by Drew 2026-12-18: keep the default; built (Task 8, 0d8dd33).
 
 ### N1: walk-away near midnight
 
 **Note N1: Walk-away near midnight.** *The question:* if the Mac's idle time starts before local midnight and is noticed after it, the rule that a new action cannot take effect before time that is already settled (the engine's clamp, which phase 2 applies) moves the idle marker up to midnight, because the earlier day's piece has already settled. Up to about 10 minutes of pre-midnight idle time then counts as work without asking. *Default in place:* phase 1 left it this way. The phase 2 plan lists it as "Open for Drew". *If you want it to ask instead:* phase 2 would need to handle idle time that crosses midnight differently from the usual rule.
 
-*Status:* open; default in place.
+*Status:* answered by Drew 2026-12-18: keep the default; in place.
 
 ### Q10: an edit to "use the rate book again"
 
-**Q10: Clearing a hand-set rate.** *The question:* once a stretch's rate is set by hand, only undo, or moving the stretch to another job or project (and back), returns it to the rate book. Should there be an edit that says "use the rate book again"? Phase 2's timesheet screen would need it. *Default built:* no such edit. *If yes:* one new edit in `Core` with its test, before phase 2's screen.
+**Q10: Clearing a hand-set rate.** *The question:* once a stretch's rate is set by hand, only undo, or moving the stretch to another job or project (and back), returns it to the rate book. Should there be an edit that says "use the rate book again"? Phase 2's timesheet screen would need it. *Default built:* no such edit. *If yes:* one new edit in `Core` with its test, before phase 2's screen. (Answered by Drew 2026-12-18: yes, make the edit.)
 
-*Status:* open question Q10; not blocking.
+*Status:* answered by Drew 2026-12-18: make the edit; built in 48ab9a5 as `TimesheetEdit.useRateBook` (Ruling 61).
 
 ### Q13: a guard for CSV formulas
 
-**Q13: Names that start like a formula.** *The question:* Excel and Numbers read a cell that starts with `=`, `+`, `-` or `@` as a formula. A job, project or sub-task name that starts that way would be read as one when the CSV is opened. The usual guard puts a single quote in front, which changes the exported text. *Default built:* none; names go out exactly as typed (the spec says raw names). *If you answer differently:* the writer would add a prefix only for those four leading characters.
+**Q13: Names that start like a formula.** *The question:* Excel and Numbers read a cell that starts with `=`, `+`, `-` or `@` as a formula. A job, project or sub-task name that starts that way would be read as one when the CSV is opened. The usual guard puts a single quote in front, which changes the exported text. *Default built:* none; names go out exactly as typed (the spec says raw names). *If you answer differently:* the writer would add a prefix only for those four leading characters. (Answered by Drew 2026-12-18: write the prefix; built for those four characters and also a leading tab or carriage return.)
 
-*Status:* open question Q13; not built.
+*Status:* answered by Drew 2026-12-18: write the prefix; built in 335239d (Ruling 60).
 
 ## Decisions you already made
 
@@ -133,7 +155,7 @@ Four questions were answered by you. Each is built.
 
 ## Rulings
 
-Numbered 0 to 58 in the order they were made, grouped here by theme: money and time rules first, plan and process last. Where a later ruling changed an earlier one, both entries say so. Words used below: a stretch is one saved piece of tracked time; the timer's history is cut into pieces, and a piece is *settled* (final) once nothing later can change it; a *stamp* records when a field was last changed and on which device.
+Numbered 0 to 63 in the order they were made, grouped here by theme: money and time rules first, plan and process last. Rulings 59 to 63 were made after this record was first written and sit together after the plan and process group. Where a later ruling changed an earlier one, both entries say so. Words used below: a stretch is one saved piece of tracked time; the timer's history is cut into pieces, and a piece is *settled* (final) once nothing later can change it; a *stamp* records when a field was last changed and on which device.
 
 ### Calls the plan itself made (D1 to D11)
 
@@ -155,7 +177,7 @@ These were in the plan, under "Decisions this plan makes", before the build bega
 
 **Ruling 17: Editing a start time re-prices the stretch, and you can set a rate by hand.** (Implements your Q8.) Changing a stretch's start re-prices it like a new stretch at the new start: the rate in effect for its job or project on that date, with the paid flag worked out again (work is paid if there is a rate, a break only if the job also pays for breaks, an overrun never). Changing only the end keeps the stored rate and paid flag. Midnight pieces made by the same edit inherit the new price, and a split keeps the stored rate. A new edit, "set the rate by hand", stores the rate you type (empty means no rate), works the paid flag out again and marks the stretch edited. *Why:* your answer to Q8. *If wrong:* one pricing branch and its test. *Status:* built in 4642a7b; changed by Ruling 18 (a hand-set rate now survives start edits).
 
-**Ruling 18: A hand-set rate is remembered and survives start-time edits.** (Implements your Q9.) A stretch now stores whether its rate was set by hand. A hand-set rate, and its paid flag, stay when the start changes. Around that: moving a stretch to another job or project re-prices it at the new job's rate as of its date and clears the flag (spec §5.6); moving it to another sub-task only keeps everything; split halves and midnight pieces keep the flag; merging two stretches keeps it if either had it; a new stretch starts without it; switching between work and break leaves it alone; typing a rate a stretch already has marks it hand-set. Spec §5.4 got one more sentence. *Why:* your answer to Q9, plus spec §5.6 for moves. *If wrong:* one branch and its test. *Status:* built in 3218aff. The parts beyond your literal answer are in *Notes*; Q10 asks whether an edit should clear the flag.
+**Ruling 18: A hand-set rate is remembered and survives start-time edits.** (Implements your Q9.) A stretch now stores whether its rate was set by hand. A hand-set rate, and its paid flag, stay when the start changes. Around that: moving a stretch to another job or project re-prices it at the new job's rate as of its date and clears the flag (spec §5.6); moving it to another sub-task only keeps everything; split halves and midnight pieces keep the flag; merging two stretches keeps it if either had it; a new stretch starts without it; switching between work and break leaves it alone; typing a rate a stretch already has marks it hand-set. Spec §5.4 got one more sentence. *Why:* your answer to Q9, plus spec §5.6 for moves. *If wrong:* one branch and its test. *Status:* built in 3218aff. The parts beyond your literal answer are in *Notes*; Q10 asks whether an edit should clear the flag (answered by Drew 2026-12-18: yes; built in 48ab9a5).
 
 **Ruling 14: Moving a stretch re-prices it only if its job or project changes.** A move that changes only the sub-task keeps the stored rate and paid flag. *Why:* the plan's own pay rule (D6) says so, and re-pricing an old stretch could quietly pick up a backdated rate. *If wrong:* none. *Status:* built in d2966e4; refined by Rulings 17 and 18.
 
@@ -181,7 +203,7 @@ Ruling 37 (how reports count overrun time) is under *CSV and reports*.
 
 **Ruling 13: A walk-away range uses the zone of the walk-away action.** The idle range the Mac reports takes the time zone of that report, not the zone of the stretch it interrupted. *Why:* the plan's rule is explicit that a stretch uses the zone of the action that opened it, and this governs every other such stretch. *If wrong:* an idle range spanning a zone change lands on the other local date. *Status:* built in 4c2bb37.
 
-The daylight-saving midnight test is in Ruling 52. Q15 and N1 (open questions about midnight) are under *Open questions for you*.
+The daylight-saving midnight test is in Ruling 52. Q15 and N1 (questions about midnight, both answered on 2026-12-18) are under *Open questions for you*.
 
 ### Rulings: Edits, undo and overlaps
 
@@ -201,7 +223,7 @@ The daylight-saving midnight test is in Ruling 52. Q15 and N1 (open questions ab
 
 **Ruling 3: One plan test was rewritten so that it can fail.** The test "an action dated after now is ignored" could not fail as the plan wrote it: the test harness hid the future-dated action from the engine, so it passed whatever the engine did. Now the stop is recorded at minute 5 but takes effect at minute 12, with "now" at minute 10, so the engine's own check that ignores future-dated actions is what makes it pass. *Why:* a test that cannot fail proves nothing. *If wrong:* none; the new test is strictly stronger. *Status:* built in a5a7ccd.
 
-The walk-away zone is Ruling 13; absurd action dates are Ruling 47; late Keep going and the other time-counting defaults are Q1 to Q6, under *Open questions for you*.
+The walk-away zone is Ruling 13; absurd action dates are Ruling 47; late Keep going and the other time-counting defaults are Q1 to Q6, under *Open questions for you* (answered 2026-12-18: Q1, Q4 and Q6 keep their defaults, Q3 and Q5 change them, Q2 is still open).
 
 ### Rulings: Sync and conflicts
 
@@ -289,13 +311,27 @@ The walk-away zone is Ruling 13; absurd action dates are Ruling 47; late Keep go
 
 **Ruling 42: All notes for phases 2 and 3 live in one place.** A new section at the end of the phase 2 plan, "Carried forward from phase 1", in two parts ("Phase 2 must do" and "For the phase 3 plan"); no phase 3 plan exists yet. *If wrong:* none. *Status:* built in 8b6290d; extended in 52f65a3.
 
-**Ruling 43: CLAUDE.md gets only four kinds of edit.** The phase 1 check-off, the Core folder comment, your linked-set sentence in the conflict bullet, and four one-line gotchas (watch numbers are 32-bit; the CSV writer reads text in its smallest Unicode pieces; decimal sums depend on order; the harmless linker warnings). Nothing that was marked (Drew) was changed. *If wrong:* none. *Status:* built in dd0ed61; changed by Ruling 50 for two lines.
+**Ruling 43: CLAUDE.md gets only four kinds of edit.** The phase 1 check-off, the Core folder comment, your linked-set sentence in the conflict bullet, and four one-line gotchas (watch numbers are 32-bit; the CSV writer reads text in its smallest Unicode pieces; decimal sums depend on order; the harmless linker warnings). Nothing that was marked (Drew) was changed. *If wrong:* none. *Status:* built in dd0ed61; changed by Ruling 50 for two lines. (One more sentence was added to the conflict bullet on 2026-12-18: the overlap rule from your Q12 answer.)
 
 **Ruling 50: The fix wave may edit two stale CLAUDE.md lines and some stale plan text.** It overrides Ruling 43 for these lines only: CLAUDE.md's stale Status paragraph and its "Next step: a plan" line (neither is your text); "superseded by Q11" pointers in the phase 1 plan's D10, the Task 10 interface and merge rule, and the Task 9 test list; the phase 2 plan's carried-forward section (relabel the walk-away item "Open for Drew", trim the crossings bullet, add notes); and renaming an over-claiming test to `stretchesThatStartTogetherAddUpTheSameInAnyInputOrder`. *If wrong:* none. *Status:* built in 52f65a3.
 
-**Ruling 53: Three new questions were recorded, not decided.** The Q2 wrinkle (typing the same rate again can flip a past break's pay), Q14 (CSV rows and the report total can differ by cents) and Q15 (how midnight pieces are priced); and Q12 gained two cases. *Why:* each touches how time or pay is counted, which is your call. *If wrong:* none. *Status:* recorded in the phase 2 plan (52f65a3); all open, see *Open questions for you*.
+**Ruling 53: Three new questions were recorded, not decided.** The Q2 wrinkle (typing the same rate again can flip a past break's pay), Q14 (CSV rows and the report total can differ by cents) and Q15 (how midnight pieces are priced); and Q12 gained two cases. *Why:* each touches how time or pay is counted, which is your call. *If wrong:* none. *Status:* recorded in the phase 2 plan (52f65a3); all open when written, see *Open questions for you* (answered by Drew 2026-12-18: Q14 and Q15 keep the defaults and Q12 flags both stretches; the Q2 wrinkle is still open).
 
 **Ruling 56: Four stale lines in the phase 1 plan stay as they are.** They still describe the pre-review code: the stretch constructor's default for the hand-set flag, undo without an error, the money-rounding comment, and the stable-ID precondition snippet. *Why:* the fix wave was told to rewrite nothing else there, and the code and the phase 2 plan are the authority. *If wrong:* someone reading the old plan meets stale snippets, and the compiler shows the difference at once. *Status:* parked.
+
+### Rulings made after this record was first written
+
+These five came after the record was written, while your answers of 2026-12-18 were being built.
+
+**Ruling 59: The rounding fix was checked without a new reviewer.** The fix to `Money.rounded` (e99cb1f, with the note in 3f1fe60) was checked by the session that runs the build instead of by a fresh reviewer. The whole suite passed (258 tests), the formatter check, the license headers and the clock search were clean, the change was read, and in a scratch copy with the old 30 put back the new test failed for both report sizes on both of its checks. *Why:* the fix is one number, and the earlier re-review had already verified it in a scratch copy. *If wrong:* a flaw in the new test or its comment goes unreviewed. *Status:* built in e99cb1f; checked as described.
+
+**Ruling 60: The CSV formula guard covers the four text columns.** (Implements your Q13.) The CSV writer puts an apostrophe in front of the job, project, sub-task and Todoist task text when it starts with `=`, `+`, `-`, `@`, a tab or a carriage return. The number, date, kind and flag columns never get one. *Why:* a guard on a number column would corrupt a negative number, and those four columns are the only ones where you type the text. *If wrong:* a name that really should start with one of those characters exports with an extra apostrophe. *Status:* built in 335239d.
+
+**Ruling 61: "Use the rate book again" on a stretch that is not set by hand changes nothing.** (Implements your Q10.) The new edit does nothing and raises no error when the stretch's rate was not set by hand. *Why:* it matches how typing the rate a hand-set stretch already has behaves today, which also changes nothing. *If wrong:* the screen may want a "nothing to change" message; the Store can check the flag first. *Status:* built in 48ab9a5.
+
+**Ruling 62: Only a stop that arrives during an overrun drops it.** (Implements your Q5.) A stop that comes while the timer is in an overrun removes the overrun and ends the session where the break was scheduled to end, as the 30-minute auto-end does. An overrun that a pause, a switch or the start of work had already closed keeps its stretch, even if the session is stopped later. The stop that settles two overlapping timers (a sync conflict's superseded stop) counts as a stop like any other, so it drops an overrun too. If its cut falls inside the overrun, no piece ends at the cut, so the cut timer is not flagged "needs review" (the other timer's stretch still is); a cut exactly at the break's scheduled end still flags the break, as before. *Why:* Q5 asked about a stop during an overrun, and the other overruns are not stops during one. *If wrong:* a paused overrun that is later stopped still shows as unpaid break time; and the cut timer could also be flagged at the break's end, which is a one-line change but new behavior. *Status:* built in b51a094.
+
+**Ruling 63: The planned shape of the 60-minute cap on hand-made breaks (not built yet, and not confirmed by you).** (Your Q3.) A break made by hand (its times edited by hand, work turned into a break, or a break added by hand) is paid for at most 60 minutes. The plan: the first 60 minutes stay a paid break, and the excess becomes a separate unpaid overrun stretch right after it, the same shape the timer makes for a break that runs long. Every timesheet edit that can create or lengthen a break (add, setTimes, setKind, merge and move) applies it, undo takes it back, and breaks the timer makes keep their scheduled length. *Why:* the 60 minutes plays the part of the scheduled length that a hand-made break does not have; amount = rate x time stays true, the report's paid and unpaid break totals stay as they are, and an overrun can never be paid (Ruling 45). *If wrong:* the excess shows as an overrun stretch instead of part of the break, and one hand edit can create two stretches. You were told this shape in chat on 2026-12-18 and answered only the timing question, so you have neither confirmed nor corrected it; you can correct it before it is built. *Status:* planned; built after the weekly usage reset on 2026-12-22 (7 PM Pacific); recorded in the phase 2 plan.
 
 ### Smaller choices made while building (no ruling number)
 
@@ -326,6 +362,7 @@ A "minor" is a small finding that a review chose not to fix on the spot. Every o
 - **Rate-edit corners with no tests** (Task 9): a rate set on a deleted stretch, under the running-timer lock, or on an overrun. *Status:* the overrun case is fixed (a test was added in c011d1f). The other two are still open.
 - **The hand-set flag: stored form, small pins and doc wording** (Task 9). No test pinned how the flag is stored (a missing key reads as "not hand-set"), that switching work and break leaves it alone, or that an added stretch starts without it. Some doc comments and a test name were also loose. *Status:* partly fixed. The whole-stretch stored form is pinned (c43bc48), and "an added stretch starts without the flag" has a test (ae83935). For the missing-key case, the work-or-break case and the wording, status unclear: not rechecked.
 - **The CSV "paid" column prints the stored flag** (noticed during the final fixes). A corrupt record with a paid overrun would read "yes" next to an amount of 0.00. *Status:* parked.
+- **The 24-place rounding has a size limit** (the half-cent rounding fix, Ruling 57). The first rounding to 24 places hides the drift in a long sum with about 3.5 times of room at 20,000 stretches: the largest shortfall measured was 1.4e-25 of a dollar, against the 5e-25 it hides, and nothing bigger was measured. A report of roughly 70,000 stretches could outgrow it. *Status:* parked. If reports ever get that big, narrow the first rounding to 18 to 20 places; a real amount that is not exactly on a half cent stays at least 2.8e-11 dollars from one for rates with up to four decimals, so that is still safe.
 
 ### Time zones, midnight and dates
 
@@ -352,7 +389,7 @@ A "minor" is a small finding that a review chose not to fix on the spot. Every o
 - **One walk-away test half-checks nothing** (Task 8). In the test for "no overrun end from input before the overrun or while paused", the paused half hits a case that returns nothing by construction. *Status:* still open.
 - **A "needs review" flag goes with a break that Keep going removes** (Task 10). Nothing produces such a flag today. *Status:* still open (a code comment says so).
 - **A "needs review" flag can vanish under clock skew** (Task 10). If two devices' clocks disagree, the winner's flag could sort before its own start and be ignored. The whole-branch review's M10 is the same issue. *Status:* fixed in 5b52ee2 (Ruling 49).
-- **Five test gaps, found by changing the code and watching the tests still pass** (Task 10): the merge's choice of base when one side has no stamps, the tie-break for the winner's earliest stretch, a flag on a break, a flag on an overrun, and flagging a positive-length overrun that a superseded stop closes. *Status:* parked. Each needs one test, to be added with phase 3's sync work.
+- **Five test gaps, found by changing the code and watching the tests still pass** (Task 10): the merge's choice of base when one side has no stamps, the tie-break for the winner's earliest stretch, a flag on a break, a flag on an overrun, and flagging a positive-length overrun that a superseded stop closes (this one no longer applies: since your Q5 answer of 2026-12-18 a stop, a superseded one included, drops an overrun that is still open instead of closing it). *Status:* parked. Each needs one test, to be added with phase 3's sync work.
 - **Three timers at once** (Task 10). The stop's ID depends only on the loser, so with timers A, B and C running, two pairs can give A stops with the same ID but different cut times. *Status:* parked. The phase 2 plan has the note and two ways to fix it.
 - **The engine flags extra pieces of a cut stretch that crosses midnight** (Task 10). This is Ruling 27. *Status:* parked (no action needed; see Ruling 27).
 
@@ -413,6 +450,7 @@ A "minor" is a small finding that a review chose not to fix on the spot. Every o
   - *T13-M5, CLAUDE.md lines 11 and 27 were stale.* *Status:* fixed in 52f65a3 (Ruling 50).
   - *T13-M6, a lone line in a formatted list of keys.* *Status:* no action; cosmetic.
   - *T13-M7, three linker warnings in the test output.* *Status:* no action; documented in CLAUDE.md.
+- **A comment in the rounding tests still said 30 places** (the half-cent rounding fix). In `SupportTests.swift`, the comment above the scale-33 check in `roundedKeepsTheScaleItIsAskedFor` named the old 30 places; the check itself does not depend on 30. *Status:* fixed in the commit that records your 2026-12-18 answers (the comment now says 24; no code and no check changed).
 
 ### The whole-branch review's minor findings, M1 to M10
 
@@ -424,7 +462,7 @@ A "minor" is a small finding that a review chose not to fix on the spot. Every o
 - **M6, the hand-set flag had a default value in the stretch constructor.** *Status:* fixed in ae83935 (Ruling 51).
 - **M7, the paid-or-not rule is written twice** (in the timesheet edits and in pricing). *Status:* parked. The phase 2 plan says to make it one function.
 - **M8, settings are in seconds while the rest of Core uses milliseconds.** *Status:* parked. The phase 2 plan says to validate settings (every duration positive, the long-break count at least 1).
-- **M9, two more ways to overlap after sync.** A merge can leave a stretch that crosses midnight, and a stretch added by hand on one device can overlap a timer running on another. *Status:* added to Q12 (Ruling 53); open.
+- **M9, two more ways to overlap after sync.** A merge can leave a stretch that crosses midnight, and a stretch added by hand on one device can overlap a timer running on another. *Status:* added to Q12 (Ruling 53); Q12 was answered by Drew 2026-12-18 (flag both), to be built in phase 3.
 - **M10, a review flag can vanish under clock skew.** *Status:* fixed in 5b52ee2 (Ruling 49). (Same issue as the Task 10 entry above.)
 
 The review also found three test gaps: no timer test across local midnight on a 23- or 25-hour day, no test that a backdated rate period leaves a saved stretch alone, and no test that an overrun stays unpaid from the timer through to the saved stretch. *Status:* all three fixed (Ruling 52; 9fbae41 and c011d1f).
@@ -441,7 +479,7 @@ These four are among the minors listed above, each in its theme: the activity-se
 
 Things to know that are not decisions or questions. The reminders for phases 2 and 3 are in the phase 2 plan, not here.
 
-**N1: Walk-away near midnight.** This is an open question. See *Open questions for you*.
+**N1: Walk-away near midnight.** This was an open question; you answered it on 2026-12-18 (keep the default). See *Answers from Drew on 2026-12-18*.
 
 **N2: Linked pay fields in sync.** This became Q11 once a review confirmed it. You answered it ("Group them"). See *Decisions you already made*.
 

@@ -129,7 +129,7 @@ Items marked **(Drew)** were decided by Drew in conversation. Items marked **(ca
   - **Mac:** the first keyboard or mouse input after the chime.
   - **iPhone and Watch:** a **Back** action, or Siri "back to work."
   - Input *during* a break (before its chime) doesn't end the break, so personal browsing during a break stays a break. **Back** ends a break early.
-- **Overrun:** break time past the scheduled length is recorded as a *break overrun* and is unpaid, even for jobs that pay for breaks. After 30 minutes of overrun with no activity, the session ends at the break's scheduled end. **(call)**
+- **Overrun:** break time past the scheduled length is recorded as a *break overrun* and is unpaid, even for jobs that pay for breaks. After 30 minutes of overrun with no activity, the session ends at the break's scheduled end. **(call)** A stop during an overrun drops the overrun the same way, so the session ends at the break's scheduled end. An overrun that something else already closed (Back, a pause) keeps its unpaid stretch. **(Drew, 2026-12-18)**
 - **Breaks taken by hand** ("take a break," or a break in a session without Pomodoro) use the short-break length as their scheduled length, with the same chime and back-to-work rules. **(call)**
 - **Walking away mid-work (Drew agreed):** if the Mac sees no input for 10 minutes (configurable) during a work stretch, it asks when the user returns: **keep it as work, make it a break, or drop it.** The app never decides on its own, because the user might have been on a call. Sleep and screen lock count as no input. This check exists only on the Mac, since phones and watches have no activity signal.
 - **Forgotten timers (Drew agreed):** a daily check at the nightly summary time, which runs even if nightly summaries are turned off. If a timer is still running and there's been no activity for the past hour, a notification offers three choices: stop at the last activity (the last Mac input, or the last time the user touched the app on any device), stop at a time the user picks, or keep running. Because a notification can't run code when it's delivered, schedule it for the later of the summary time and one hour after the last activity, and push it back whenever there's new activity. The Mac app, which is always running, can also check directly. **(call: the one-hour rule)**
@@ -139,6 +139,7 @@ Items marked **(Drew)** were decided by Drew in conversation. Items marked **(ca
 - Each stretch uses the rate in effect when it starts: the project's override if there is one, otherwise the job's rate.
 - **Rates have a history.** Changing a rate asks "starting when?" (default: now). Past stretches never change, and stretches added or moved later get the rate that applied on their date. **(call: this is how "never rewrite the past" works for backdated edits)** Editing a stretch's start time re-prices it at its new start; changing only its end keeps its rate. A rate set by hand stays through any change to the stretch's times. **(Drew, 2026-12-17)**
 - Break stretches are paid only if the job pays for breaks, and only up to the scheduled break length.
+- A break made by hand (its times edited by hand, work turned into a break, or a break added by hand) is paid for at most 60 minutes, and anything beyond that is unpaid overrun time. **(Drew, 2026-12-18)** (not built yet: built after the weekly usage reset on 2026-12-22)
 - Amount = rate × exact duration. **No rounding in the app (Drew).** Amounts are shown to the cent.
 
 ### 5.5 Siri and the other hands-free surfaces
@@ -171,7 +172,7 @@ One set of App Intents powers Siri, the Shortcuts app, widgets, Live Activity bu
 
 ### 5.6 Fixing the timesheet (Drew agreed)
 - A **day timeline** shows tracked stretches next to calendar events.
-- **Edits:** change a start or end time, split a stretch at a given time, merge two neighboring stretches, move a stretch to another job, project or sub-task, switch a stretch between work and break, set a stretch's rate by hand **(Drew, 2026-12-17)**, add a stretch by hand, or delete one.
+- **Edits:** change a start or end time, split a stretch at a given time, merge two neighboring stretches, move a stretch to another job, project or sub-task, switch a stretch between work and break, set a stretch's rate by hand **(Drew, 2026-12-17)**, give a stretch back to the rate book (clears the hand-set rate, so the stretch is priced by the rate book at its start again) **(Drew, 2026-12-18)**, add a stretch by hand, or delete one.
 - **No overlaps:** if an edit would overlap another stretch, the app trims the neighboring stretch and tells the user, so nothing is ever billed twice.
 - **Undo** works for every edit, and each stretch keeps an edit history (what changed, when, and on which device).
 - Edited stretches carry a visible **mark**, which also shows up as the `edited` column in the CSV.
@@ -197,7 +198,7 @@ One set of App Intents powers Siri, the Shortcuts app, widgets, Live Activity bu
   2026-12-16,13:25,13:30,-08:00,Job A,Grant writing,Budget narrative,break,5.00,no,40.00,0.00,no,timer,
   ```
 
-  `kind` is `work`, `break` or `break_overrun`. `source` is `timer`, `manual` or `nudge`. Minutes and amounts have two decimal places.
+  `kind` is `work`, `break` or `break_overrun`. `source` is `timer`, `manual` or `nudge`. Minutes and amounts have two decimal places. Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return (a job, project or sub-task name, or a to-do title) gets an apostrophe in front, so a spreadsheet never reads it as a formula. **(Drew, 2026-12-18)**
 - **The user owns their data:** "Export everything" (every table as a CSV, zipped together) and "Delete all my data" (local data and the iCloud zone, after confirmation). **(call)**
 
 ### 5.8 Calendar feeds (Drew: feed links as reference points, with the behavior below)
@@ -250,6 +251,7 @@ A deterministic function that takes the session plan, the recorded user actions 
 ### Sync rules (in `Core`, with unit tests)
 - **One running timer:** if two devices start timers while offline, the later start wins. The earlier timer ends at the moment the later one started, and both stretches are flagged **needs review**.
 - **The same stretch edited on two devices:** the last edit wins, field by field. The losing values stay in the edit history and can be restored. Job, project, sub-task, work or break, rate, hand-set flag, paid flag and start time win together as one set. If the merged end is then not after the start, the later device's version of that set and its end win together and the stretch is flagged **needs review**. **(Drew, 2026-12-17)**
+- **Neighboring stretches edited on two devices:** if the merged result overlaps (each edit was valid on its own device, but together they bill the same time twice), both stretches are flagged **needs review** and nothing is trimmed. **(Drew, 2026-12-18)** (built in phase 3, as part of the merge)
 - **Delete versus edit:** the delete wins. The deleted stretch stays in the history and can be restored.
 - **Timing:** push timer actions (start, switch, break, stop) immediately, and batch everything else.
 

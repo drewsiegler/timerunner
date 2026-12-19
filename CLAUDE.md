@@ -87,6 +87,7 @@ Update this tree to match what Xcode actually creates.
 - **One running timer across all devices.** The conflict rules (spec §6) live in `Core` with tests:
   - When two timers start, the later start wins, and both stretches get flagged "needs review."
   - When the same stretch is edited on two devices, the last edit wins for each field, except that job, project, sub-task, work or break, rate, hand-set flag, paid flag and start time win together as one set. If the merged end then isn't after the start, the later device's set and end win and the stretch is flagged "needs review." The losing values stay in the edit history.
+  - When a sync leaves neighboring stretches overlapping, both get flagged "needs review," and nothing is trimmed (phase 3).
   - A delete beats an edit, but the deleted stretch can still be restored.
 - **Make the schema ready for sync from day one,** even before phase 3: UUIDs created on the device where the action happened, soft deletes (tombstones), and modification timestamps.
 - **Watch and iPhone:** WatchConnectivity carries timer state instantly, and iCloud stays the source of truth. Because each change keeps the UUID from its original device, it can arrive by both routes without being duplicated.

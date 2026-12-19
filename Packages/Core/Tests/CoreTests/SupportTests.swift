@@ -98,7 +98,7 @@ import Testing
     let value = try #require(Decimal(string: "1.23456789"))
     #expect(Money.rounded(value, scale: 4) == Decimal(string: "1.2346"))
     #expect(Money.rounded(value, scale: 0) == 1)
-    // A scale past the 30 places it rounds to first is still honored.
+    // A scale past the 24 places it rounds to first is still honored.
     let long = try #require(Decimal(string: "0.1234567890123456789012345678901234"))
     #expect(
       Money.rounded(long, scale: 33) == Decimal(string: "0.123456789012345678901234567890123"))
