@@ -41,7 +41,9 @@ public enum TimesheetEdit: Hashable, Sendable {
   case setRate(id: UUID, hourlyRate: Decimal?)
   /// Gives a stretch whose rate was set by hand back to the rate book: clears `rateSetByHand` and
   /// prices the stretch like a new one starting where it starts now. A stretch that is not set by
-  /// hand is left alone, and the change set is empty.
+  /// hand is left alone, and the change set is empty. As `setRate` does, it first refuses a stretch
+  /// that cannot be edited (no length, ending in the future, or reaching into the running timer),
+  /// with the same error.
   case useRateBook(id: UUID)
   case delete(id: UUID)
   case restore(id: UUID)
@@ -225,6 +227,9 @@ private struct EditSession {
 
     case .useRateBook(let id):
       var stretch = try live(id)
+      // As for setRate, a stretch that cannot be edited is refused first, whether or not its rate
+      // was set by hand.
+      try validateRange(stretch.start, stretch.end)
       // Not set by hand: nothing to give back, so the change set is empty, as it is for setRate
       // with the rate a hand-set stretch already has.
       guard stretch.rateSetByHand else { return id }

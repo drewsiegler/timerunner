@@ -783,6 +783,49 @@ import Testing
     }
   }
 
+  // A stretch that cannot be edited is refused first, as `setRate` refuses it (`validateRange`),
+  // whether or not its rate was set by hand. Each test shows what `setRate` says about the stretch
+  // and then that `useRateBook` says the same.
+
+  @Test(arguments: [true, false])
+  func useRateBookRefusesAStretchThatEndsAfterNow(setByHand: Bool) {
+    // "Now" is 20:00:00 UTC on the 17th, and this stretch ends one second later.
+    var future = setByHand ? pricedByHand(s1, rate: 60) : s1
+    future.start = iso("2026-12-17T19:30:00Z")
+    future.end = iso("2026-12-17T20:00:01Z")
+    #expect(throws: TimesheetError.endInFuture) {
+      try Timesheet.apply(.setRate(id: future.id, hourlyRate: 65), to: [future], context: ctx)
+    }
+    #expect(throws: TimesheetError.endInFuture) {
+      try Timesheet.apply(.useRateBook(id: future.id), to: [future], context: ctx)
+    }
+  }
+
+  @Test(arguments: [true, false])
+  func useRateBookRefusesAStretchUnderTheRunningTimer(setByHand: Bool) {
+    // s1 ends at 10:00 local, and the timer's unsettled time starts at 09:30.
+    let stretch = setByHand ? pricedByHand(s1, rate: 60) : s1
+    let busy = context(lockedFrom: at("09:30"))
+    #expect(throws: TimesheetError.overlapsRunningTimer) {
+      try Timesheet.apply(.setRate(id: stretch.id, hourlyRate: 65), to: [stretch], context: busy)
+    }
+    #expect(throws: TimesheetError.overlapsRunningTimer) {
+      try Timesheet.apply(.useRateBook(id: stretch.id), to: [stretch], context: busy)
+    }
+  }
+
+  @Test(arguments: [true, false])
+  func useRateBookRefusesAStretchWhoseEndIsNotAfterItsStart(setByHand: Bool) {
+    var empty = setByHand ? pricedByHand(s1, rate: 60) : s1
+    empty.end = empty.start
+    #expect(throws: TimesheetError.endNotAfterStart) {
+      try Timesheet.apply(.setRate(id: empty.id, hourlyRate: 65), to: [empty], context: ctx)
+    }
+    #expect(throws: TimesheetError.endNotAfterStart) {
+      try Timesheet.apply(.useRateBook(id: empty.id), to: [empty], context: ctx)
+    }
+  }
+
   @Test func rateSetByHandIsAField() {
     let fields = Stretch.Field.allCases
     #expect(
