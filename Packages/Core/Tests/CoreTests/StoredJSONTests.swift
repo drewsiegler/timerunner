@@ -266,4 +266,22 @@ private let standardSettingsText =
       try JSONDecoder().decode(RatePeriod.Owner.self, from: noID)
     }
   }
+
+  // MARK: Breaks-paid periods
+
+  @Test func aBreaksPaidPeriodNamesItsJobAndSetting() throws {
+    let paid = BreaksPaidPeriod(
+      id: testID(0x79), jobID: jobA, effectiveFrom: t0, breaksPaid: true, meta: meta(t0))
+    try pin(
+      paid,
+      #"{"breaksPaid":true,"effectiveFrom":819133200,"id":"00000000-0000-4000-8000-000000000079","jobID":"\#(idA)","meta":\#(metaText)}"#
+    )
+    // From the beginning, and not paid: the key for the start is left out.
+    let unpaid = BreaksPaidPeriod(
+      id: testID(0x7A), jobID: jobA, effectiveFrom: nil, breaksPaid: false, meta: meta(t0))
+    try pin(
+      unpaid,
+      #"{"breaksPaid":false,"id":"00000000-0000-4000-8000-00000000007A","jobID":"\#(idA)","meta":\#(metaText)}"#
+    )
+  }
 }

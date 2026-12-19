@@ -73,3 +73,14 @@ func sequentialIDs(from first: Int) -> @Sendable () -> UUID {
     }
   }
 }
+
+/// A break-pay history in which each of `jobs` pays for breaks from the beginning, and every other
+/// job does not.
+func breaksPaidBook(paid jobs: UUID...) -> BreaksPaidBook {
+  BreaksPaidBook(
+    jobs.enumerated().map { index, job in
+      BreaksPaidPeriod(
+        id: testID(0xB000 + index), jobID: job, effectiveFrom: nil, breaksPaid: true,
+        meta: meta(iso("2026-01-01T00:00:00Z")))
+    })
+}
