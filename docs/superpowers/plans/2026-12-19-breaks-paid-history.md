@@ -20,7 +20,7 @@
 - Every source file starts with `// SPDX-License-Identifier: AGPL-3.0-only`, then `// Copyright (c) 2026 Andrew Siegler and TimeRunner contributors`.
 - "Correct money. Never silently put time on the wrong job, let stretches overlap (that's billing twice), mix up work and break, or change past amounts when a rate changes. Every change to time or pay calculations starts with a failing test."
 - "Make the schema ready for sync from day one: UUIDs created on the device where the action happened, soft deletes (tombstones), and modification timestamps."
-- "Commit in small steps with sign-off (`git commit -s`). Don't push or open pull requests unless Drew asks." Each commit message ends with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
+- "Commit in small steps with sign-off (`git commit -s`). Don't push or open pull requests unless Drew asks." Each commit message ends with the usual co-author trailer.
 - Committed docs contain no emails, machine paths or URLs.
 - The 302 existing tests keep their meaning: each switch value they used becomes an entry from the beginning.
 - Commands: `swift test --package-path Packages/Core`, `swift format lint --recursive Packages` (clean means no output).
