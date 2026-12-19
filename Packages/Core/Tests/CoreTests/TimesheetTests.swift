@@ -641,6 +641,148 @@ import Testing
     #expect(back.hourlyRate == 40 && !back.rateSetByHand)
   }
 
+  // MARK: Use the rate book again (Q10)
+
+  /// `stretch` with `rate` typed by hand: the rate and the flag as `setRate` leaves them, but
+  /// without the `edited` mark, so a test can see the edit set it.
+  func pricedByHand(_ stretch: Stretch, rate: Decimal) -> Stretch {
+    var byHand = stretch
+    byHand.hourlyRate = rate
+    byHand.rateSetByHand = true
+    return byHand
+  }
+
+  @Test func useRateBookGivesAHandSetRateBackToTheRateBook() throws {
+    // s1 is job A work at 09:00, where the book says $40.
+    let byHand = pricedByHand(s1, rate: 60)
+    #expect(byHand.amount == 60 && !byHand.edited)
+    let cs = try Timesheet.apply(.useRateBook(id: s1.id), to: [byHand, s2, s3], context: ctx)
+    #expect(cs.changes.count == 1 && cs.notices.isEmpty)
+    let change = try #require(cs.changes.first)
+    let back = change.after
+    #expect(back.hourlyRate == 40 && back.paid && !back.rateSetByHand && back.edited)
+    #expect(back.amount == 40)
+    #expect(change.before == byHand)
+    // Only the price, the flag and `edited` change: the time, the job and the kind stay.
+    #expect(
+      change.diffs == [
+        FieldDiff(field: .hourlyRate, old: "60", new: "40"),
+        FieldDiff(field: .rateSetByHand, old: "true", new: "false"),
+        FieldDiff(field: .edited, old: "false", new: "true"),
+      ])
+    #expect(back.meta.modifiedAt == now && back.meta.modifiedBy == deviceB)
+  }
+
+  @Test func useRateBookPricesAtTheStretchsCurrentStart() throws {
+    // The rate of this stretch was typed by hand, and its start now sits at 10:45, where job A's
+    // book says $50. It gets the book's rate for where it starts now, not where it started once.
+    var late = pricedByHand(s1, rate: 60)
+    late.start = at("10:45")
+    late.end = at("11:15")
+    let cs = try Timesheet.apply(.useRateBook(id: late.id), to: [late], context: ctx)
+    let back = try #require(cs.changes.first?.after)
+    #expect(back.hourlyRate == 50 && back.paid && !back.rateSetByHand)
+    #expect(back.start == at("10:45") && back.end == at("11:15"))
+    #expect(back.amount == 25)  // half an hour at $50
+  }
+
+  @Test func useRateBookClearsTheFlagEvenWhenTheRatesMatch() throws {
+    // The hand-set $40 is the book's $40, but the flag would still hold it through a start edit.
+    let byHand = pricedByHand(s1, rate: 40)
+    let cs = try Timesheet.apply(.useRateBook(id: s1.id), to: [byHand, s2, s3], context: ctx)
+    #expect(cs.changes.count == 1)
+    let change = try #require(cs.changes.first)
+    #expect(
+      change.diffs == [
+        FieldDiff(field: .rateSetByHand, old: "true", new: "false"),
+        FieldDiff(field: .edited, old: "false", new: "true"),
+      ])
+    #expect(change.after.hourlyRate == 40 && change.after.paid)
+  }
+
+  @Test func afterUseRateBookAStartEditRepricesByTheRateBook() throws {
+    let list = try handSet(day, id: s1.id, rate: 60)
+    let move = TimesheetEdit.setTimes(id: s1.id, start: at("10:30"), end: at("10:45"))
+    // Set by hand, the start edit keeps the $60 (startEditKeepsAHandSetRate pins this).
+    let kept = try Timesheet.apply(move, to: list, context: ctx)
+    #expect(kept.changes.first?.after.hourlyRate == 60)
+    // Back on the book, the same edit prices at the new start: job A's $50 from 10:30 (D6).
+    let back = try Timesheet.apply(.useRateBook(id: s1.id), to: list, context: context())
+    let repriced = try Timesheet.apply(move, to: applying(back, to: list), context: ctx)
+    let moved = try #require(repriced.changes.first?.after)
+    #expect(moved.hourlyRate == 50 && moved.paid && !moved.rateSetByHand)
+  }
+
+  @Test func useRateBookOnAStretchNotSetByHandChangesNothing() throws {
+    // The same convention as settingTheSameRateChangesNothing: no changes, no notices, no error.
+    let cs = try Timesheet.apply(.useRateBook(id: s1.id), to: day, context: ctx)
+    #expect(cs.changes.isEmpty && cs.notices.isEmpty)
+    // A saved price stays even when it is not the book's: only a hand-set rate goes back.
+    var stale = s1
+    stale.hourlyRate = 35
+    let cs2 = try Timesheet.apply(.useRateBook(id: s1.id), to: [stale, s2, s3], context: ctx)
+    #expect(cs2.changes.isEmpty && cs2.notices.isEmpty)
+  }
+
+  @Test func useRateBookOnAJobWithNoRateGivesNoRateAndNoPay() throws {
+    var byHand = pricedByHand(s1, rate: 60)
+    byHand.target = WorkTarget(jobID: testID(0xC))  // a job the rate book has never heard of
+    let cs = try Timesheet.apply(.useRateBook(id: byHand.id), to: [byHand], context: ctx)
+    let back = try #require(cs.changes.first?.after)
+    #expect(back.hourlyRate == nil && !back.paid && !back.rateSetByHand && back.edited)
+    #expect(back.amount == 0)
+  }
+
+  @Test func useRateBookLetsTheJobsBreakSwitchDecidePaid() throws {
+    // Job A pays for breaks: s3 goes back to the book's $50 and is paid.
+    let paidBreak = pricedByHand(s3, rate: 30)
+    let a = try Timesheet.apply(.useRateBook(id: s3.id), to: [s1, s2, paidBreak], context: ctx)
+    let backA = try #require(a.changes.first?.after)
+    #expect(backA.hourlyRate == 50 && backA.paid && !backA.rateSetByHand)
+    #expect(backA.amount == 25)  // half an hour at $50
+    // Job B does not: the book's $24 comes back, and the break stays unpaid.
+    var unpaid = pricedByHand(s3, rate: 30)
+    unpaid.id = testID(40)
+    unpaid.target = B
+    unpaid.paid = false
+    let b = try Timesheet.apply(.useRateBook(id: unpaid.id), to: [unpaid], context: ctx)
+    let backB = try #require(b.changes.first?.after)
+    #expect(backB.hourlyRate == 24 && !backB.paid && !backB.rateSetByHand)
+    #expect(backB.amount == 0)
+  }
+
+  @Test func useRateBookOnAnOverrunStaysUnpaid() throws {
+    // Job A pays for breaks, but an overrun is never paid (spec 5.3).
+    var overrun = pricedByHand(s3, rate: 65)
+    overrun.kind = .breakOverrun
+    overrun.paid = false
+    let cs = try Timesheet.apply(.useRateBook(id: overrun.id), to: [overrun], context: ctx)
+    let back = try #require(cs.changes.first?.after)
+    #expect(back.hourlyRate == 50 && !back.rateSetByHand && back.edited)
+    #expect(!back.paid && back.amount == 0)
+  }
+
+  @Test func undoOfUseRateBookBringsBackTheHandSetRate() throws {
+    let list = try handSet(day, id: s1.id, rate: 60)
+    let handSetStretch = try #require(list.first { $0.id == s1.id })
+    let cs = try Timesheet.apply(.useRateBook(id: s1.id), to: list, context: context())
+    let undo = try Timesheet.undo(cs, current: applying(cs, to: list), context: context())
+    let restored = try #require(undo.changes.first?.after)
+    #expect(restored.hourlyRate == 60 && restored.paid && restored.rateSetByHand)
+    #expect(restored.hasSameContent(as: handSetStretch))
+  }
+
+  @Test func useRateBookOnADeletedOrUnknownStretchThrows() {
+    var dead = pricedByHand(s1, rate: 60)
+    dead.meta.deletedAt = now
+    #expect(throws: TimesheetError.notFound) {
+      try Timesheet.apply(.useRateBook(id: dead.id), to: [dead, s2, s3], context: ctx)
+    }
+    #expect(throws: TimesheetError.notFound) {
+      try Timesheet.apply(.useRateBook(id: testID(99)), to: day, context: ctx)
+    }
+  }
+
   @Test func rateSetByHandIsAField() {
     let fields = Stretch.Field.allCases
     #expect(

@@ -39,6 +39,10 @@ public enum TimesheetEdit: Hashable, Sendable {
   case add(target: WorkTarget, kind: Stretch.Kind, start: Date, end: Date, timeZoneID: String)
   /// Sets the stored rate by hand and recomputes `paid`. nil means no rate (unpaid).
   case setRate(id: UUID, hourlyRate: Decimal?)
+  /// Gives a stretch whose rate was set by hand back to the rate book: clears `rateSetByHand` and
+  /// prices the stretch like a new one starting where it starts now. A stretch that is not set by
+  /// hand is left alone, and the change set is empty.
+  case useRateBook(id: UUID)
   case delete(id: UUID)
   case restore(id: UUID)
 }
@@ -215,6 +219,19 @@ private struct EditSession {
       stretch.hourlyRate = hourlyRate
       stretch.rateSetByHand = true
       stretch.paid = isPaid(kind: stretch.kind, hasRate: hourlyRate != nil, target: stretch.target)
+      stretch.edited = true
+      save(stretch)
+      return id
+
+    case .useRateBook(let id):
+      var stretch = try live(id)
+      // Not set by hand: nothing to give back, so the change set is empty, as it is for setRate
+      // with the rate a hand-set stretch already has.
+      guard stretch.rateSetByHand else { return id }
+      let price = price(kind: stretch.kind, target: stretch.target, start: stretch.start)
+      stretch.hourlyRate = price.hourlyRate
+      stretch.paid = price.paid
+      stretch.rateSetByHand = false
       stretch.edited = true
       save(stretch)
       return id
