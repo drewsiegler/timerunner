@@ -1,6 +1,6 @@
 # Phase 1 decisions: what was decided for you, and what is still yours
 
-This is the record of every call made on your behalf while phase 1 (`Packages/Core`) was built on the `phase-1-core` branch: the 41 commits after 35ee07e, up to 52f65a3, as of 2026-12-18. The build ran under one rule: small decisions could be made for you, as long as each was written down. If anything here is wrong for you, say so and it gets reworked. Nothing has been pushed.
+This is the record of every call made on your behalf while phase 1 (`Packages/Core`) was built on the `phase-1-core` branch: the 41 commits after 35ee07e, up to 52f65a3, as of 2026-12-18. The record itself and the half-cent rounding fix (e99cb1f, Ruling 57) come after those 41 and are not counted in them. The build ran under one rule: small decisions could be made for you, as long as each was written down. If anything here is wrong for you, say so and it gets reworked. Nothing has been pushed.
 
 ## Read this first
 
@@ -8,7 +8,7 @@ This is the record of every call made on your behalf while phase 1 (`Packages/Co
 - **How well it is tested:** 257 tests in 19 suites pass (`swift test --package-path Packages/Core`).
 - **Words used here:** a *stretch* is one saved piece of tracked time. A *chime* ends a work interval or a break. *Keep going* is the answer to a break chime that says you are still working. An *overrun* is time left running after a break should have ended; it is never paid. A *walk-away* is the Mac noticing that you have been away from the keyboard for 10 minutes or more and asking what that time was.
 - **Six decisions touch your money or your time rules** (each names the section where it lives):
-  1. **Half-cent rounding (Ruling 57).** A report of about 50 or more stretches can still show a total one cent low. One number fixes it. Waiting for you; recommended: apply it before merging. See *Open questions for you*.
+  1. **Half-cent rounding (Ruling 57).** A report of about 50 or more stretches could show a total one cent low. Done: applied at your word on 2026-12-18, by changing one number and adding a test (built in e99cb1f). Its entry stays under *Open questions for you*.
   2. **Pay for breaks (Q2, Q3).** The "breaks are paid" switch has no history, and hand-edited breaks are not capped. See *Open questions for you*.
   3. **When a stretch is re-priced (your Q8 and Q9 answers).** Moving a stretch's start re-prices it at its new date, and a rate you set by hand stays. A rate-book change never touches saved stretches. See *Decisions you already made*.
   4. **An overrun is never paid, and `Core` enforces it itself (Ruling 45).** See *Rulings: Overrun, breaks and switching*.
@@ -23,7 +23,7 @@ Most money-relevant first. Each gives the question in plain words, the default t
 
 | Item | Topic | State |
 |---|---|---|
-| Ruling 57 | Half-cent rounding on big reports | waiting for Drew; recommended: apply before merging |
+| Ruling 57 | Half-cent rounding on big reports | done: applied at your word (e99cb1f) |
 | Q2 and its wrinkle | The "breaks are paid" switch has no history | open; default built |
 | Q3 | Hand-edited breaks are not capped | open; default built |
 | Q14 | CSV rows and the report total can differ by cents | open; default built |
@@ -35,7 +35,7 @@ Most money-relevant first. Each gives the question in plain words, the default t
 | Q13 | A guard for CSV formulas | open; not built |
 | Q9 extras | Three rules that went beyond your Q9 answer | told in chat; no reply yet (see *Notes*) |
 
-### Ruling 57: a long report can still show a total one cent low
+### Ruling 57: a long report could show a total one cent low (fixed)
 
 **Ruling 57: Half-cent rounding gap on large reports.** *The question:* apply a one-number fix now, or leave it? The app adds amounts up exactly and rounds to the cent only for display. The exact-decimal number type it uses keeps 38 digits, so a long sum of repeating amounts can land a hair under an exact half cent, and the cent then rounds down instead of up. The last round of fixes handled the case a review found (three stretches of about 8 minutes at $25/h that add up to exactly $10.005, shown as $10.00) by rounding to 30 decimal places first. A later check found that on bigger reports the drift is larger than 30 places allow. With $100/h and a total set exactly on a half cent, 30 trials each came out wrong 0 times at 3, 10 and 20 stretches, 4 times at 50 stretches, 22 at 100, and 30 at 200 and 500.
 
@@ -43,11 +43,11 @@ Most money-relevant first. Each gives the question in plain words, the default t
 
 *The fix:* in the rounding function (`Money.rounded`), change the 30 to 24; correct the comment above it, which overclaims for large sums; and add a test that builds a report from 100 or more stretches. It was tried in a scratch copy and every test passed (263 with the new probes). Anything up to 24 places is safe, because a real pay amount that is not exactly on a half cent sits at least about 3 hundred-billionths of a dollar from one, for rates with up to four decimals.
 
-*Why it is not done:* it was found after the one planned round of fixes, so it is yours to decide.
+*What you decided:* on 2026-12-18 you said to apply the fix. It was found after the one planned round of fixes, so it was done as a follow-up you asked for, not as a second round, and before merging, as recommended.
 
-*If you say leave it:* it becomes the first item in the phase 2 plan's "Carried forward from phase 1" list, and a total can show a cent low in the rare case above.
+*What was built:* in `Money.rounded` the 30 became 24, so the first rounding is to 24 places (or to the scale asked for, if that is more). The comment above the function was rewritten so it is true: it says what the first rounding is for and why 24, where the old one overclaimed for large sums. A new test, `aLongReportOnAHalfCentRoundsUp`, builds one report from 200 and one from 500 paid stretches at $100/h, back to back, with the exact total on a half cent. It failed at 30 places for both sizes, one cent low, and passes at 24. No existing test was changed.
 
-*Status:* waiting for Drew; recommended: apply before merging.
+*Status:* built in e99cb1f.
 
 ### Q2 and its wrinkle: the "breaks are paid" switch has no history
 
@@ -139,7 +139,7 @@ Numbered 0 to 58 in the order they were made, grouped here by theme: money and t
 
 These were in the plan, under "Decisions this plan makes", before the build began. The ones your answers or later rulings changed are marked.
 
-- **D1:** time is counted in whole milliseconds; amount = rate x milliseconds / 3,600,000, multiplied before dividing; round only for display and CSV, half away from zero, to the cent. (The rounding was refined by Ruling 46 and is still open in Ruling 57.)
+- **D1:** time is counted in whole milliseconds; amount = rate x milliseconds / 3,600,000, multiplied before dividing; round only for display and CSV, half away from zero, to the cent. (The rounding was refined by Ruling 46 and again by Ruling 57.)
 - **D2:** the timer's pieces are cut at local midnight in the zone of the action that opened them, and each piece gets an ID worked out from its session and start time, so every device computes the same IDs and saving twice never duplicates.
 - **D3:** a timer piece is *settled* (final) once it is closed and no later action may change it; phase 2 makes each new action take effect no earlier than the last settled time. Hand edits must end by the start of the earliest unsettled piece (`lockedFrom`), so a hand-made stretch never overlaps time the timer has not saved, such as an unanswered walk-away. The one deliberate exception is the stop that settles two overlapping timers (a sync conflict's superseded stop).
 - **D4:** a start records the Pomodoro settings and the job's Pomodoro flag, and a job switch records the new job's flag, so changing settings later never rewrites a session.
@@ -161,9 +161,9 @@ These were in the plan, under "Decisions this plan makes", before the build bega
 
 **Ruling 51: The hand-set flag has no default value.** When the code builds a stretch it must now say whether the rate was set by hand; four places were changed to do so. *Why:* with a default, phase 2's database code could forget the flag, still compile, and silently reset hand-set rates. *If wrong:* none; had it needed more than about 12 edits, the default would have stayed, with a phase 2 warning. *Status:* built in ae83935.
 
-**Ruling 46: Money is rounded in two steps.** The exact amount is first rounded to 30 decimal places, then to the cent, half away from zero. *Why:* the number type keeps 38 digits, so a sum of repeating amounts can end a hair under an exact half cent (an exact $10.005 came out as 10.00499... and showed $10.00), and the 30-place step stops that last digit from deciding the cent. The code comments were corrected too: each CSV row is rounded on its own and can differ from the report total by a few cents (Q14). *If wrong:* as first stated, nothing; a later check found that big reports can still drift past 30 places, which is Ruling 57. *Status:* built in 22b2b3f; the remaining gap is Ruling 57.
+**Ruling 46: Money is rounded in two steps.** The exact amount is first rounded to 30 decimal places (narrowed to 24 places by Ruling 57), then to the cent, half away from zero. *Why:* the number type keeps 38 digits, so a sum of repeating amounts can end a hair under an exact half cent (an exact $10.005 came out as 10.00499... and showed $10.00), and the 30-place step stops that last digit from deciding the cent. The code comments were corrected too: each CSV row is rounded on its own and can differ from the report total by a few cents (Q14). *If wrong:* as first stated, nothing; a later check found that big reports can still drift past 30 places, which is Ruling 57. *Status:* built in 22b2b3f; the gap that remained was closed by Ruling 57.
 
-**Ruling 57: Half-cent rounding gap on large reports.** Still open: see the first item under *Open questions for you*. *Status:* waiting for Drew; recommended: apply before merging.
+**Ruling 57: Half-cent rounding gap on large reports.** Done at your word on 2026-12-18: the first rounding is now to 24 places, not 30. See the entry under *Open questions for you*. *Status:* built in e99cb1f.
 
 **Ruling 52: Two headline pay and time rules got tests.** The whole-branch review found two rules with no test: (a) adding a backdated rate period leaves a saved stretch's amount alone, and a later start edit then re-prices it; (b) a timer session across local midnight on a 23- or 25-hour daylight-saving day splits at the real midnight. Also added: a test that an overrun stays unpaid from the timer all the way to the saved stretch, and that typing a rate on an overrun leaves it unpaid. The ruling said that if either new test failed, stop and report instead of fixing. Both passed at once. *Why:* these are the headline rules of the spec ("rates never rewrite the past", clean daily totals), and nothing pinned them. *If wrong:* none. *Status:* built in 9fbae41 (the overrun tests in c011d1f).
 
