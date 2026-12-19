@@ -11,7 +11,7 @@ The approved design is the source of truth: `docs/superpowers/specs/2026-12-17-t
 Phase 1 is built and tested: `Packages/Core` exists. The app targets, `Store`, `Integrations` and `AppIntentsKit` don't exist yet, so the rest of the layout and commands below is still the plan. Update them as each part is built, and check off each phase here as it ships.
 
 - [x] Design approved (2026-12-17)
-- [ ] Phase 0: Setup (Drew does this): app ID, App Store Connect record, public GitHub repo
+- [x] Phase 0: Setup (Drew does this): app ID, iCloud container and App Group, App Store Connect record, public GitHub repo
 - [x] Phase 1: `Core` engine with tests
 - [ ] Phase 2: iPhone and Mac, on-device only (starts with the Mac activity-sensing spike)
 - [ ] Phase 3: iCloud sync (CKSyncEngine)

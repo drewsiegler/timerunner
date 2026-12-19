@@ -292,7 +292,7 @@ Each phase ends with something Drew can use or test.
 
 ## 9. Open items
 - **Website URL** for the privacy policy and the Ko-fi link (needed by phase 9). A GitHub Pages site (drewsiegler.github.io) would match the app's IDs.
-- **Listing name check:** confirm that Apple accepts "TimeRunner: Pomodoro & Pay" when the App Store Connect record is created (phase 0). If it doesn't, Drew picks a variant; the icon and Siri name stay TimeRunner.
+- **Listing name check:** confirm that Apple accepts "TimeRunner: Pomodoro & Pay" when the App Store Connect record is created (phase 0). If it doesn't, Drew picks a variant; the icon and Siri name stay TimeRunner. **Done 2026-12-19:** Drew created the App Store Connect record with this name, so Apple's duplicate-name check passed. App Review can still object at submission; if it does, the variant rule above applies.
 
 ## Appendix A: App Store permission (draft, not legal advice)
 
