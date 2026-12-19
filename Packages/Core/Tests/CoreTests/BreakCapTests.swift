@@ -33,9 +33,11 @@ import Testing
     return RateBook([period(1, jobA, 60), period(2, jobB, 30)])
   }
 
-  func context(shortBreak: TimeInterval = 300, firstID: Int = 101) -> EditContext {
+  func context(
+    shortBreak: TimeInterval = 300, firstID: Int = 101, with book: RateBook? = nil
+  ) -> EditContext {
     EditContext(
-      rates: rates, breaksPaid: [jobA: true, jobB: false], lockedFrom: nil, now: now,
+      rates: book ?? rates, breaksPaid: [jobA: true, jobB: false], lockedFrom: nil, now: now,
       device: deviceB, shortBreak: shortBreak, makeID: sequentialIDs(from: firstID))
   }
 
@@ -130,7 +132,6 @@ import Testing
     let paid = breaks.reduce(Decimal(0)) { $0 + $1.amount }
     let expected = paysForBreaks(breakOn) ? Decimal(shape.kept) * rate(breakOn) / 60 : 0
     #expect(paid == expected, sourceLocation: sourceLocation)
-    #expect(overruns.allSatisfy { $0.amount == 0 }, sourceLocation: sourceLocation)
     #expect(!liveOverlaps(list), sourceLocation: sourceLocation)
   }
 
@@ -395,6 +396,113 @@ import Testing
       to: list, context: context())
     let run = live(applying(cs, to: list)).filter { $0.kind != .work }
     #expect(run.map(\.kind) == [.breakOverrun] && run.first?.millis == 100 * 60_000)
-    #expect(run.first?.amount == 0 && cs.cuts.isEmpty)
+    #expect(run.first?.paid == false && cs.cuts.isEmpty)
+  }
+
+  // MARK: Pinned by the review
+
+  /// A neighbor that runs across the point where the break ends and the overrun starts is cleared
+  /// once, over the whole kept range. The notices then describe only stretches that existed before
+  /// the edit, and no stretch is created only to be removed.
+  @Test func aNeighborAcrossTheBoundaryIsSplitOnceWithTrueNotices() throws {
+    let work = make(10, A, .work, at: at("09:00"), minutes: 120)  // 09:00 to 11:00
+    let list = day + [work]
+    let cs = try Timesheet.apply(
+      .add(
+        target: A, kind: .breakTime, start: start, end: later(start, minutes: 20), timeZoneID: la),
+      to: list, context: context())
+    #expect(cs.notices.map(\.kind) == [.split])
+    #expect(cs.notices.first?.stretchID == work.id && cs.notices.first?.before == work)
+    #expect(!cs.changes.contains { $0.before == nil && $0.after.meta.isDeleted })
+    let after = applying(cs, to: list)
+    #expect(live(after).first { $0.start == later(start, minutes: 20) }?.end == at("11:00"))
+    #expect(!liveOverlaps(after))
+    try expectUndoRestores(cs, original: list, after: after)
+  }
+
+  @Test func aNeighborEndingInsideTheOverrunIsTrimmedAndNothingIsCreatedThenRemoved() throws {
+    let work = make(10, A, .work, at: at("09:50"), minutes: 30)  // 09:50 to 10:20
+    let list = day + [work]
+    let cs = try Timesheet.apply(
+      .add(
+        target: A, kind: .breakTime, start: start, end: later(start, minutes: 30), timeZoneID: la),
+      to: list, context: context())
+    #expect(cs.notices.map(\.kind) == [.trimmed])
+    #expect(cs.notices.first?.before == work)
+    #expect(!cs.changes.contains { $0.before == nil && $0.after.meta.isDeleted })
+    let after = applying(cs, to: list)
+    #expect(live(after).first { $0.id == work.id }?.end == start)
+    #expect(!liveOverlaps(after))
+    try expectUndoRestores(cs, original: list, after: after)
+  }
+
+  @Test func aBreakExtendedByHandClearsItsNeighborsLikeAnyEdit() throws {
+    let existing = make(10, A, .breakTime, at: start, minutes: 5, source: .manual)
+    let neighbor = make(11, A, .work, at: later(start, minutes: 5), minutes: 20)  // 10:05 to 10:25
+    let list = day + [existing, neighbor]
+    let cs = try Timesheet.apply(
+      .setTimes(id: existing.id, start: existing.start, end: later(start, minutes: 15)),
+      to: list, context: context())
+    let after = applying(cs, to: list)
+    #expect(cs.notices.map(\.kind) == [.trimmed])
+    #expect(live(after).first { $0.id == neighbor.id }?.start == later(start, minutes: 15))
+    #expect(!liveOverlaps(after))
+    try expectUndoRestores(cs, original: list, after: after)
+  }
+
+  @Test func aBreakEditedAcrossMidnightIsSplitAtMidnight() throws {
+    let existing = make(10, A, .breakTime, at: at("23:58"), minutes: 2, source: .manual)
+    let list = day + [existing]
+    let cs = try Timesheet.apply(
+      .setTimes(id: existing.id, start: existing.start, end: later(at("23:58"), minutes: 30)),
+      to: list, context: context())
+    let after = applying(cs, to: list)
+    let shape = Shape(asked: 30, kept: 5, overrun: 25, cut: 0)
+    expectShape(after, shape, from: at("23:58"), breakOn: A, overrunOn: A)
+    let breakLengths = live(after).filter { $0.kind == .breakTime }.map(\.millis)
+    #expect(breakLengths == [2 * 60_000, 3 * 60_000])
+    try expectUndoRestores(cs, original: list, after: after)
+  }
+
+  @Test func editingOnlyTheStartOfATimerMadeBreakCapsIt() throws {
+    let long = make(10, A, .breakTime, at: start, minutes: 15)
+    let list = day + [long]
+    let newStart = later(start, minutes: 2)
+    let cs = try Timesheet.apply(
+      .setTimes(id: long.id, start: newStart, end: long.end), to: list, context: context())
+    let shape = Shape(asked: 13, kept: 5, overrun: 8, cut: 0)
+    expectShape(applying(cs, to: list), shape, from: newStart, breakOn: A, overrunOn: A)
+  }
+
+  @Test func anOverrunTurnedIntoABreakIsCapped() throws {
+    let overrun = make(10, A, .breakOverrun, at: start, minutes: 30)
+    let list = day + [overrun]
+    let cs = try Timesheet.apply(
+      .setKind(id: overrun.id, kind: .breakTime), to: list, context: context())
+    let after = applying(cs, to: list)
+    let shape = Shape(asked: 30, kept: 5, overrun: 25, cut: 0)
+    expectShape(after, shape, from: start, breakOn: A, overrunOn: A)
+    try expectUndoRestores(cs, original: list, after: after)
+  }
+
+  /// A rate that changes between the break's start and the overrun's start prices each stretch by
+  /// where it starts. The overrun is never paid, but it must keep the right rate in case it is
+  /// turned into work later.
+  @Test func theOverrunIsPricedByTheRateInEffectWhereItStarts() throws {
+    func period(_ n: Int, _ hourly: Decimal, from: Date?) -> RatePeriod {
+      RatePeriod(
+        id: testID(n), owner: .job(jobA), effectiveFrom: from, hourlyRate: hourly,
+        meta: meta(iso("2026-01-01T00:00:00Z")))
+    }
+    let changing = RateBook([period(1, 60, from: nil), period(2, 120, from: at("10:03"))])
+    let cs = try Timesheet.apply(
+      .add(
+        target: A, kind: .breakTime, start: start, end: later(start, minutes: 30), timeZoneID: la),
+      to: day, context: context(with: changing))
+    let run = live(applying(cs, to: day)).filter { $0.kind != .work }
+    #expect(run.map(\.kind) == [.breakTime, .breakOverrun])
+    let rates: [Decimal?] = [60, 120]
+    #expect(run.map(\.hourlyRate) == rates)
+    #expect(run.map(\.paid) == [true, false])
   }
 }

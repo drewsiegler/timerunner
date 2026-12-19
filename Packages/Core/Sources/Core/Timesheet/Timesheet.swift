@@ -189,7 +189,7 @@ private struct EditSession {
       stretch.edited = true
       // A break whose times change is a break made by hand: the cap applies.
       if stretch.kind == .breakTime && timesChanged {
-        for piece in handMadeBreak(stretch) { place(piece) }
+        place(pieces: handMadeBreak(stretch))
       } else {
         place(stretch)
       }
@@ -269,7 +269,7 @@ private struct EditSession {
         edited: false, needsReview: false,
         meta: RecordMeta.new(at: context.now, by: context.device), rateSetByHand: false)
       if kind == .breakTime {
-        for piece in handMadeBreak(stretch) { place(piece) }
+        place(pieces: handMadeBreak(stretch))
       } else {
         place(stretch)
       }
@@ -430,8 +430,9 @@ private struct EditSession {
   /// Divides a break made by hand (spec 5.4) into the stretches to save. The break itself keeps
   /// `stretch`'s ID and lasts at most the short-break length. An unpaid overrun follows it for the
   /// rest, up to 60 minutes in total from the start. Time past 60 minutes is cut, and the cut is
-  /// recorded in `cuts`. The overrun copies the stretch (its rate and flags), as a midnight piece
-  /// does. Every piece stays inside the stretch's range, so dividing never creates an overlap.
+  /// recorded in `cuts`. The overrun copies the stretch's flags and is priced by the rate in effect
+  /// where it starts (unless the rate was set by hand). Every piece stays inside the stretch's
+  /// range, so dividing never creates an overlap.
   private mutating func handMadeBreak(_ stretch: Stretch) -> [Stretch] {
     let division = BreakCap.divide(
       start: stretch.start, end: stretch.end,
@@ -446,6 +447,11 @@ private struct EditSession {
       rest.paid = false
       rest.start = overrun.start
       rest.end = overrun.end
+      // Priced by the rate in effect where it starts, unless the rate was set by hand.
+      if !rest.rateSetByHand {
+        let price = price(kind: .breakOverrun, target: rest.target, start: rest.start)
+        rest.hourlyRate = price.hourlyRate
+      }
       rest.meta = RecordMeta.new(at: context.now, by: context.device)
       pieces.append(rest)
     }
@@ -472,6 +478,22 @@ private struct EditSession {
   /// the stretch at local midnights. The first piece keeps its ID.
   private mutating func place(_ stretch: Stretch) {
     clearNeighbors(of: stretch)
+    saveSplittingAtMidnight(stretch)
+  }
+
+  /// Saves the pieces of a break made by hand (the break, then its overrun). The neighbors are
+  /// cleared once, over the whole range the pieces cover, so the notices describe only stretches
+  /// that existed before the edit and no stretch is created only to be removed. Each piece is then
+  /// split at local midnights.
+  private mutating func place(pieces: [Stretch]) {
+    guard var covering = pieces.first, let last = pieces.last else { return }
+    covering.end = last.end
+    clearNeighbors(of: covering)
+    for piece in pieces { saveSplittingAtMidnight(piece) }
+  }
+
+  /// Saves `stretch` split at local midnights. The first piece keeps its ID.
+  private mutating func saveSplittingAtMidnight(_ stretch: Stretch) {
     let range = DateInterval(start: stretch.start, end: stretch.end)
     let pieces = LocalTime.splitAtDayBoundaries(range, in: stretch.timeZoneID)
     for (index, piece) in pieces.enumerated() {
