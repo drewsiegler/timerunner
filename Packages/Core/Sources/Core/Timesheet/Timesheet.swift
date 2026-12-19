@@ -17,15 +17,39 @@ public struct TrimNotice: Hashable, Sendable {
   }
 }
 
+/// Tells the user that an edit cut time off a break made by hand, so the screen can say so. The
+/// time from `keptEnd` to `requestedEnd` was not recorded.
+public struct BreakCut: Hashable, Sendable {
+  /// The break stretch the cut was made on: the first stretch of the hand-made break.
+  public var stretchID: UUID
+  public var requestedStart: Date
+  /// Where the edit asked the break to end.
+  public var requestedEnd: Date
+  /// Where the break ends now.
+  public var keptEnd: Date
+
+  public init(stretchID: UUID, requestedStart: Date, requestedEnd: Date, keptEnd: Date) {
+    self.stretchID = stretchID
+    self.requestedStart = requestedStart
+    self.requestedEnd = requestedEnd
+    self.keptEnd = keptEnd
+  }
+}
+
 public struct ChangeSet: Hashable, Sendable {
   public var id: UUID
   public var changes: [StretchChange]
   public var notices: [TrimNotice]
+  /// Time the edit cut off a break made by hand. Empty for every other edit, and for undo.
+  public var cuts: [BreakCut]
 
-  public init(id: UUID, changes: [StretchChange], notices: [TrimNotice]) {
+  public init(
+    id: UUID, changes: [StretchChange], notices: [TrimNotice], cuts: [BreakCut] = []
+  ) {
     self.id = id
     self.changes = changes
     self.notices = notices
+    self.cuts = cuts
   }
 }
 
@@ -66,10 +90,14 @@ public struct EditContext: Sendable {
   public var lockedFrom: Date?
   public var now: Date
   public var device: DeviceID
+  /// The Pomodoro plan's short-break length when the edit is made: how long a break made by hand is
+  /// paid for at most.
+  public var shortBreak: TimeInterval
   public var makeID: @Sendable () -> UUID
 
   public init(
     rates: RateBook, breaksPaid: [UUID: Bool], lockedFrom: Date?, now: Date, device: DeviceID,
+    shortBreak: TimeInterval = PomodoroSettings.standard.shortBreak,
     makeID: @escaping @Sendable () -> UUID
   ) {
     self.rates = rates
@@ -77,13 +105,25 @@ public struct EditContext: Sendable {
     self.lockedFrom = lockedFrom
     self.now = now
     self.device = device
+    self.shortBreak = shortBreak
     self.makeID = makeID
   }
 }
 
 /// Hand edits to saved stretches. Stretches never overlap, time never lands on the wrong job,
 /// and a stretch is priced only by the rate in effect at its start.
+///
+/// A break made by hand is capped (spec 5.4). That is a break an edit adds (`add`), whose times it
+/// changes (`setTimes`), that work or an overrun is turned into (`setKind`), or that two breaks are
+/// joined into (`merge`). It is paid for at most `EditContext.shortBreak`, and only if the job pays
+/// for breaks. The rest, up to `handMadeBreakLimit` from its start, becomes an unpaid overrun
+/// stretch right after it, and time past the limit is cut and not recorded: the change set's `cuts`
+/// say so. Breaks the timer records are not capped, and neither are moving, splitting, re-rating,
+/// deleting or restoring them, or an edit to an overrun.
 public enum Timesheet {
+  /// How long a break made by hand can last, counted from its start: 60 minutes.
+  public static let handMadeBreakLimit: TimeInterval = BreakCap.limit
+
   public static func apply(
     _ edit: TimesheetEdit, to stretches: [Stretch], context: EditContext
   ) throws -> ChangeSet {
@@ -120,6 +160,7 @@ private struct EditSession {
   let original: [UUID: Stretch]
   var touched: Set<UUID> = []
   var notices: [TrimNotice] = []
+  var cuts: [BreakCut] = []
   var restoredOrder: [UUID] = []
 
   init(stretches: [Stretch], context: EditContext) {
@@ -134,6 +175,7 @@ private struct EditSession {
     switch edit {
     case .setTimes(let id, let start, let end):
       var stretch = try live(id)
+      let timesChanged = start.millis != stretch.start.millis || end.millis != stretch.end.millis
       try validateRange(start, end)
       // Moving the start prices it like a new stretch at the new start. An end-only edit
       // keeps the stored rate, and so does a rate set by hand. Midnight pieces copy whichever price results.
@@ -145,7 +187,12 @@ private struct EditSession {
       stretch.start = start
       stretch.end = end
       stretch.edited = true
-      place(stretch)
+      // A break whose times change is a break made by hand: the cap applies.
+      if stretch.kind == .breakTime && timesChanged {
+        for piece in handMadeBreak(stretch) { place(piece) }
+      } else {
+        place(stretch)
+      }
       return id
 
     case .split(let id, let at):
@@ -172,7 +219,12 @@ private struct EditSession {
       first.edited = true
       second.edited = true
       second.meta.deletedAt = context.now
-      save(first)
+      // Two breaks joined are one break made by hand: the cap applies to the whole.
+      if first.kind == .breakTime {
+        for piece in handMadeBreak(first) { save(piece) }
+      } else {
+        save(first)
+      }
       save(second)
       return firstID
 
@@ -199,7 +251,12 @@ private struct EditSession {
       stretch.kind = kind
       stretch.paid = isPaid(kind: kind, hasRate: stretch.hourlyRate != nil, target: stretch.target)
       stretch.edited = true
-      save(stretch)
+      // Work or an overrun turned into a break is a break made by hand: the cap applies.
+      if kind == .breakTime {
+        for piece in handMadeBreak(stretch) { save(piece) }
+      } else {
+        save(stretch)
+      }
       return id
 
     case .add(let target, let kind, let start, let end, let timeZoneID):
@@ -211,7 +268,11 @@ private struct EditSession {
         timeZoneID: timeZoneID, paid: price.paid, hourlyRate: price.hourlyRate, source: .manual,
         edited: false, needsReview: false,
         meta: RecordMeta.new(at: context.now, by: context.device), rateSetByHand: false)
-      place(stretch)
+      if kind == .breakTime {
+        for piece in handMadeBreak(stretch) { place(piece) }
+      } else {
+        place(stretch)
+      }
       return stretch.id
 
     case .setRate(let id, let hourlyRate):
@@ -313,7 +374,7 @@ private struct EditSession {
     let others = touched.subtracting(leading).compactMap { working[$0] }
       .sorted { ($0.start, $0.id.uuidString) < ($1.start, $1.id.uuidString) }
     let changes = (first + others).map { StretchChange(before: original[$0.id], after: $0) }
-    return ChangeSet(id: id, changes: changes, notices: notices)
+    return ChangeSet(id: id, changes: changes, notices: notices, cuts: cuts)
   }
 
   // MARK: Validation
@@ -362,6 +423,39 @@ private struct EditSession {
     Pricing.price(
       kind: kind, target: target, start: start, rates: context.rates,
       breaksPaid: breaksPaid(target))
+  }
+
+  // MARK: Breaks made by hand
+
+  /// Divides a break made by hand (spec 5.4) into the stretches to save. The break itself keeps
+  /// `stretch`'s ID and lasts at most the short-break length. An unpaid overrun follows it for the
+  /// rest, up to 60 minutes in total from the start. Time past 60 minutes is cut, and the cut is
+  /// recorded in `cuts`. The overrun copies the stretch (its rate and flags), as a midnight piece
+  /// does. Every piece stays inside the stretch's range, so dividing never creates an overlap.
+  private mutating func handMadeBreak(_ stretch: Stretch) -> [Stretch] {
+    let division = BreakCap.divide(
+      start: stretch.start, end: stretch.end,
+      paidLength: BreakCap.paidLength(shortBreak: context.shortBreak))
+    var head = stretch
+    head.end = division.breakEnd
+    var pieces = [head]
+    if let overrun = division.overrun {
+      var rest = stretch
+      rest.id = context.makeID()
+      rest.kind = .breakOverrun
+      rest.paid = false
+      rest.start = overrun.start
+      rest.end = overrun.end
+      rest.meta = RecordMeta.new(at: context.now, by: context.device)
+      pieces.append(rest)
+    }
+    if let keptEnd = division.cutAt {
+      cuts.append(
+        BreakCut(
+          stretchID: head.id, requestedStart: stretch.start, requestedEnd: stretch.end,
+          keptEnd: keptEnd))
+    }
+    return pieces
   }
 
   // MARK: Saving and overlaps
