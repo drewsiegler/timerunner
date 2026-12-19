@@ -167,16 +167,16 @@ private let standardSettingsText =
 
   @Test func jobProjectAndSubTaskKeys() throws {
     var job = Job(
-      id: jobA, name: "Acme", colorName: "blue", symbolName: "briefcase", breaksPaid: true,
+      id: jobA, name: "Acme", colorName: "blue", symbolName: "briefcase",
       pomodoroByDefault: false, archivedAt: nil, meta: meta(t0))
     try pin(
       job,
-      #"{"breaksPaid":true,"colorName":"blue","id":"\#(idA)","meta":\#(metaText),"name":"Acme","pomodoroByDefault":false,"symbolName":"briefcase"}"#
+      #"{"colorName":"blue","id":"\#(idA)","meta":\#(metaText),"name":"Acme","pomodoroByDefault":false,"symbolName":"briefcase"}"#
     )
     job.archivedAt = t0.addingTimeInterval(3_600)
     try pin(
       job,
-      #"{"archivedAt":819136800,"breaksPaid":true,"colorName":"blue","id":"\#(idA)","meta":\#(metaText),"name":"Acme","pomodoroByDefault":false,"symbolName":"briefcase"}"#
+      #"{"archivedAt":819136800,"colorName":"blue","id":"\#(idA)","meta":\#(metaText),"name":"Acme","pomodoroByDefault":false,"symbolName":"briefcase"}"#
     )
 
     var project = Project(

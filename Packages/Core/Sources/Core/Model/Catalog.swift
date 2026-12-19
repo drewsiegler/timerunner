@@ -7,20 +7,20 @@ public struct Job: Identifiable, Hashable, Sendable, Codable {
   public var name: String
   public var colorName: String
   public var symbolName: String
-  public var breaksPaid: Bool
   public var pomodoroByDefault: Bool
   public var archivedAt: Date?
   public var meta: RecordMeta
 
+  /// Whether a job's breaks are paid is not stored here: it has a dated history, `BreaksPaidPeriod`,
+  /// so that a break is judged by the setting in effect when it started.
   public init(
-    id: UUID, name: String, colorName: String, symbolName: String, breaksPaid: Bool,
+    id: UUID, name: String, colorName: String, symbolName: String,
     pomodoroByDefault: Bool, archivedAt: Date?, meta: RecordMeta
   ) {
     self.id = id
     self.name = name
     self.colorName = colorName
     self.symbolName = symbolName
-    self.breaksPaid = breaksPaid
     self.pomodoroByDefault = pomodoroByDefault
     self.archivedAt = archivedAt
     self.meta = meta
