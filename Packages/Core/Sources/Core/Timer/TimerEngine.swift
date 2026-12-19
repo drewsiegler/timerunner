@@ -276,9 +276,10 @@ private struct Replay {
     guard phase != .idle else { return false }
     if phase == .overrun, let overrun = open {
       autoEnd(at: overrun.start)
-      // R23 as for any stop: only a segment that ends at the cut is flagged, which is the break
-      // when the stop comes at its scheduled end.
-      if reason == .superseded { flagSegmentEnding(at: t) }
+      // R23: the cut timer's last stretch is now the break the overrun followed, which ends where
+      // the overrun began, so that is the one flagged, whether the cut fell there or later inside
+      // the overrun (spec section 6 flags both timers' stretches).
+      if reason == .superseded { flagSegmentEnding(at: overrun.start) }
       return true
     }
     close(at: t)

@@ -144,15 +144,46 @@ let pomodoroCases: [EngineCase] = [
 
 @Test func aSupersededStopDuringAnOverrunDropsItLikeAUserStop() {
   // A sync conflict's stop is a stop like any other (R23): the overrun goes and the session ends
-  // at the break's scheduled end. R23 flags only a segment that ends at the cut. The break ends at
-  // minute 30, so a cut at 33 lies in the dropped overrun and flags nothing, where a cut at 30
-  // flags the break (ConflictEngineRulesTests).
+  // at the break's scheduled end. The break ends at minute 30, so when a sync conflict cuts the
+  // timer at 33, inside the dropped overrun, the break at the overrun's start is the stretch that
+  // is flagged, as when the cut falls exactly at 30 (Ruling 65, spec section 6: both timers'
+  // stretches are flagged).
   let scenario = Scenario(steps: [s0, step(33, .stop(reason: .superseded))])
   let s = scenario.snapshot(at: 34)
   #expect(s.phase == .ended)
   #expect(scenario.segs(s) == [Seg(0, 25, w, "A"), Seg(25, 30, b, "A")])
   #expect(s.endedAt == scenario.date(30))
-  #expect(s.segments.map(\.needsReview) == [false, false])
+  #expect(s.segments.map(\.needsReview) == [false, true])
+}
+
+@Test func aSupersededStopInsideAnOverrunFlagsTheBreakItFollowed() {
+  // The break ended at minute 30, where the overrun began, and a sync conflict cuts the timer
+  // 5 minutes into the overrun. The overrun goes, and the break, now the last stretch the timer
+  // keeps, is flagged "needs review" (spec section 6: both timers' stretches are flagged).
+  let scenario = Scenario(steps: [s0, step(35, .stop(reason: .superseded))])
+  let s = scenario.snapshot(at: 36)
+  #expect(s.phase == .ended)
+  #expect(scenario.segs(s) == [Seg(0, 25, w, "A"), Seg(25, 30, b, "A")])
+  #expect(s.endedAt == scenario.date(30))
+  #expect(s.segments.map(\.needsReview) == [false, true])
+}
+
+@Test func aSupersededStopFlagsTheBreakWhereverTheCutFallsInTheOverrun() {
+  // From 1 ms into the overrun to 1 ms before its limit at minute 60 (a stop at the limit comes
+  // after the auto-end has ended the session, so it changes nothing).
+  for cut in [30 + 0.001 / 60, 35, 59, 60 - 0.001 / 60] {
+    let scenario = Scenario(steps: [s0, step(cut, .stop(reason: .superseded))])
+    let s = scenario.snapshot(at: 61)
+    #expect(scenario.segs(s) == [Seg(0, 25, w, "A"), Seg(25, 30, b, "A")], "a cut at \(cut)")
+    #expect(s.segments.map(\.needsReview) == [false, true], "a cut at \(cut)")
+  }
+  // After a long break, the break is still the stretch that is flagged, and nothing before it.
+  let afterLong = Scenario(steps: [
+    s0, step(30, .back), step(60, .back), step(90, .back), step(140, .stop(reason: .superseded)),
+  ])
+  let s = afterLong.snapshot(at: 141)
+  #expect(s.segments.count == 8 && s.segments.last?.kind == b)
+  #expect(s.segments.map(\.needsReview) == Array(repeating: false, count: 7) + [true])
 }
 
 let ny = "America/New_York"
