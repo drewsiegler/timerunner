@@ -68,7 +68,7 @@ TimeRunner.xcodeproj
 TimeRunner/                # app targets: iOS, watchOS, macOS (share SwiftUI where it makes sense)
 Extensions/                # widgets, Live Activity, controls (iOS, watchOS, macOS)
 Packages/
-  Core/                    # pure Swift, built in phase 1: Export (CSV), Model, Pay (rate history,
+  Core/                    # pure Swift, built in phase 1: Export (CSV), Model, Pay (rate and break-pay history,
                            #   pricing), Reports (totals, ranges), Support (time, money, stable IDs),
                            #   Sync (field merge, running-timer conflicts), Timer (engine, walk-away and
                            #   activity rules), Timesheet (edits, undo). Summaries come in phase 6.
@@ -117,7 +117,7 @@ If Xcode's MCP server is connected (`claude mcp add --transport stdio xcode -- x
 - Swift 6 language mode with complete strict concurrency. Any `@unchecked Sendable` needs a comment explaining why it's safe.
 - SwiftUI everywhere. Use AppKit or UIKit only where SwiftUI can't do the job (for example, sensing activity on the Mac).
 - Use `@Observable`, not `ObservableObject`. Use async/await; no Combine in new code.
-- **Money is `Decimal`, never `Double`.** Round only for display (to the cent) and for CSV (two decimals). Rates have a history with start dates, and a stretch uses the rate in effect when it started.
+- **Money is `Decimal`, never `Double`.** Round only for display (to the cent) and for CSV (two decimals). Rates and the "breaks are paid" setting each have a history with start dates, and a stretch uses the rate and the setting in effect when it started.
 - Store times as UTC instants plus the identifier of the time zone where they were recorded. Group reports by local date, and split stretches at local midnight.
 - No force unwraps or `try!` outside tests.
 - Logging: `os.Logger`, with `privacy: .private` for user data. Never log feed URLs or tokens.
@@ -127,7 +127,7 @@ If Xcode's MCP server is connected (`claude mcp add --transport stdio xcode -- x
 ## Testing
 
 - `Core`: table-driven tests for every Pomodoro and break case in spec §5.3: Keep going, Back, overrun (including the 30-minute auto-end), breaks taken by hand, the walk-away prompt, switching jobs during a break, jobs with Pomodoro off, the midnight split, and daylight saving changes.
-- Pay: rate changes with backdated edits, project overrides, unpaid jobs, paid and unpaid breaks, and overrun never being paid.
+- Pay: rate and break-pay changes with backdated edits, project overrides, unpaid jobs, paid and unpaid breaks, and overrun never being paid.
 - Sync: two simulated devices for each conflict rule.
 - UI: a preview for every view; UI tests only where they're cheap.
 - A manual QA checklist in `docs/qa-checklist.md` (create it in phase 2): Siri phrases on each device (including what happens when the Watch's Siri prompt is declined), one alert per chime, Live Activity buttons, going from offline to online, switching iCloud accounts, and Mac activity sensing in the sandbox.

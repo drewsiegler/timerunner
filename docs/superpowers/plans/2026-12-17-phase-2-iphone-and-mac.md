@@ -168,7 +168,7 @@ The question (spec §3, CLAUDE.md gotcha): can a sandboxed app read the time sin
   public struct StretchEditRecord: Hashable, Sendable, Identifiable {
     public var id: UUID; public var batchID: UUID; public var stretchID: UUID; public var editedAt: Date
     public var deviceID: DeviceID; public var before: Stretch?; public var after: Stretch; public var meta: RecordMeta }
-  // FetchableRecord & PersistableRecord for Job, Project, SubTask, RatePeriod, Session, TimerAction, Stretch,
+  // FetchableRecord & PersistableRecord for Job, Project, SubTask, RatePeriod, BreaksPaidPeriod, Session, TimerAction, Stretch,
   // EditBatch and StretchEditRecord. Each has hand-written init(row:) and encode(to:), with no Codable record mapping.
   ```
 
@@ -176,10 +176,11 @@ The question (spec §3, CLAUDE.md gotcha): can a sandboxed app read the time sin
 
 | Table | Columns |
 |---|---|
-| `job` | `id TEXT PK, name TEXT, colorName TEXT, symbolName TEXT, breaksPaid INTEGER, pomodoroByDefault INTEGER, archivedAt INTEGER NULL`, meta |
+| `job` | `id TEXT PK, name TEXT, colorName TEXT, symbolName TEXT, pomodoroByDefault INTEGER, archivedAt INTEGER NULL`, meta |
 | `project` | `id TEXT PK, jobID TEXT, name TEXT, archivedAt INTEGER NULL`, meta |
 | `subTask` | `id TEXT PK, jobID TEXT, projectID TEXT NULL, name TEXT, todoistTaskID TEXT NULL, archivedAt INTEGER NULL, lastUsedAt INTEGER NULL`, meta |
 | `ratePeriod` | `id TEXT PK, ownerKind TEXT ('job'/'project'), ownerID TEXT, effectiveFrom INTEGER NULL, hourlyRate TEXT NULL`, meta |
+| `breaksPaidPeriod` | `id TEXT PK, jobID TEXT, effectiveFrom INTEGER NULL, breaksPaid INTEGER`, meta |
 | `session` | `id TEXT PK, startedAt INTEGER, endedAt INTEGER NULL, timeZoneID TEXT, pomodorosCompleted INTEGER`, meta |
 | `timerAction` | `id TEXT PK, sessionID TEXT, effectiveAt INTEGER, recordedAt INTEGER, deviceID TEXT, timeZoneID TEXT, kind TEXT (JSON of TimerAction.Kind)`, meta |
 | `stretch` | `id TEXT PK, sessionID TEXT NULL, jobID TEXT, projectID TEXT NULL, subTaskID TEXT NULL, kind TEXT, startAt INTEGER, endAt INTEGER, timeZoneID TEXT, localDate TEXT, paid INTEGER, hourlyRate TEXT NULL, rateSetByHand INTEGER, source TEXT, edited INTEGER, needsReview INTEGER`, meta |
@@ -187,7 +188,7 @@ The question (spec §3, CLAUDE.md gotcha): can a sandboxed app read the time sin
 | `stretchEdit` | `id TEXT PK, batchID TEXT, stretchID TEXT, editedAt INTEGER, deviceID TEXT, before TEXT NULL (JSON), after TEXT (JSON)`, meta |
 | `appSettings` | `id TEXT PK (always "00000000-0000-0000-0000-000000000001"), pomodoro TEXT (JSON), currencyCode TEXT`, meta |
 
-Indexes: `stretch(localDate)`, `stretch(startAt)`, `stretch(sessionID)`, `timerAction(sessionID, effectiveAt)`, `project(jobID)`, `subTask(jobID)`, `ratePeriod(ownerID)`, `stretchEdit(stretchID)`, `session(endedAt)`. `stretch.localDate` is written from `Stretch.localDate` on every save. JSON columns use one shared `JSONEncoder` with `.sortedKeys` and default date coding (in `Coding.swift`).
+Indexes: `stretch(localDate)`, `stretch(startAt)`, `stretch(sessionID)`, `timerAction(sessionID, effectiveAt)`, `project(jobID)`, `subTask(jobID)`, `ratePeriod(ownerID)`, `breaksPaidPeriod(jobID)`, `stretchEdit(stretchID)`, `session(endedAt)`. `stretch.localDate` is written from `Stretch.localDate` on every save. JSON columns use one shared `JSONEncoder` with `.sortedKeys` and default date coding (in `Coding.swift`).
 
 - [ ] **Step 1: Write the package manifest**
 
@@ -228,7 +229,7 @@ let package = Package(
   @Test func migrationCreatesEveryTable() throws {
     let db = try makeDatabase()
     let tables = try db.writer.read { try String.fetchSet($0, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
-    #expect(tables.isSuperset(of: ["job", "project", "subTask", "ratePeriod", "session", "timerAction", "stretch", "editBatch", "stretchEdit", "appSettings"]))
+    #expect(tables.isSuperset(of: ["job", "project", "subTask", "ratePeriod", "breaksPaidPeriod", "session", "timerAction", "stretch", "editBatch", "stretchEdit", "appSettings"]))
     let stretchColumns = try db.writer.read { try $0.columns(in: "stretch").map(\.name) }
     #expect(stretchColumns.contains("localDate") && stretchColumns.contains("deletedAt"))
   }
@@ -243,6 +244,7 @@ let package = Package(
 `RecordTests`: for each record type, insert it and fetch it back, and expect equality. That covers:
 - a `Stretch` with rate `33.333333` and millisecond instants
 - a `RatePeriod` with a nil `effectiveFrom`
+- a `BreaksPaidPeriod` with a nil `effectiveFrom`, and one with `breaksPaid` false
 - a `TimerAction` whose `kind` is `.start(…)`
 - a tombstoned `Job`
 
@@ -292,9 +294,10 @@ Also expect `SELECT typeof(id), localDate FROM stretch` to give `("text", "2026-
   public enum CatalogError: Error, Hashable, Sendable { case emptyName, notFound }
   public struct CatalogService: Sendable {
     public init(database: AppDatabase, clock: any TimeSource, device: DeviceID, locale: Locale = .current)
-    public func createJob(name: String, hourlyRate: Decimal?, breaksPaid: Bool, pomodoroByDefault: Bool, colorName: String) throws -> Job
-    public func updateJob(id: UUID, name: String, colorName: String, breaksPaid: Bool, pomodoroByDefault: Bool) throws
+    public func createJob(name: String, hourlyRate: Decimal?, breaksPaid: Bool, pomodoroByDefault: Bool, colorName: String) throws -> Job   // hourlyRate and breaksPaid become the first rate and break-pay entries, from the beginning
+    public func updateJob(id: UUID, name: String, colorName: String, pomodoroByDefault: Bool) throws
     public func setJobRate(jobID: UUID, hourlyRate: Decimal?, startingAt: Date) throws
+    public func setBreaksPaid(jobID: UUID, _ paid: Bool, startingAt: Date) throws   // adds a dated entry; an earlier date is allowed
     public func createProject(jobID: UUID, name: String, hourlyRate: Decimal?) throws -> Project
     public func setProjectRate(projectID: UUID, hourlyRate: Decimal?, startingAt: Date) throws   // nil = no override from then
     public func subTask(named: String, jobID: UUID, projectID: UUID?) throws -> SubTask          // reuses a match
@@ -307,6 +310,8 @@ Also expect `SELECT typeof(id), localDate FROM stretch` to give `("text", "2026-
     public func job(id: UUID) throws -> Job
     public func ratePeriods(jobID: UUID) throws -> [RatePeriod]             // the job's and its projects'
     public func rateBook() throws -> RateBook
+    public func breaksPaidPeriods(jobID: UUID) throws -> [BreaksPaidPeriod]
+    public func breaksPaidBook() throws -> BreaksPaidBook
     public func names() throws -> NameBook                                  // archived included
     public func recentTargets(limit: Int) throws -> [WorkTarget]
     public func settings() throws -> AppSettings                            // creates the defaults row on first read
@@ -317,6 +322,7 @@ Also expect `SELECT typeof(id), localDate FROM stretch` to give `("text", "2026-
 Rules:
 - Names are trimmed, and an empty name throws `.emptyName`.
 - `createJob` adds a job rate period with `effectiveFrom: nil` (phase 1, D5) and `symbolName: "briefcase.fill"`.
+- `createJob` also adds a break-pay entry with `effectiveFrom: nil` holding the `breaksPaid` it was given (phase 1, Ruling 77). `setBreaksPaid` adds an entry from the date it is given; an earlier date is allowed and changes no saved stretch (phase 1, Ruling 76).
 - `createProject` with a rate adds a project period from the beginning.
 - `subTask(named:)` reuses a live, unarchived sub-task under the same job and project whose trimmed name matches case-insensitively. Otherwise it creates one.
 - Every write touches `meta` with the clock and the device.
@@ -325,6 +331,8 @@ Rules:
 - [ ] **Step 1: Write the failing tests.** Each test uses an in-memory database and `FakeTimeSource` at `t0`:
   - `createJobStartsARateFromTheBeginning`: `rateBook().rate(for:at: 2020-01-01)` is 40.
   - `rateChangeStartsWhenAsked`: `setJobRate(50, startingAt: t0 + 1 day)` gives 40 just before and 50 at that instant.
+  - `createJobStartsABreakSettingFromTheBeginning`: `breaksPaidBook().paysForBreaks(jobID:at: 2020-01-01)` is the value `createJob` was given.
+  - `breakSettingChangeStartsWhenAsked`: `setBreaksPaid(true, startingAt: t0 + 1 day)` gives false just before and true at that instant, and a backdated entry changes no saved stretch.
   - `projectOverrideAndRemoval`: 60, then `setProjectRate(nil, startingAt: T)` falls back to the job's rate from T.
   - `subTaskIsReusedByName`: `" Budget narrative "` and `"budget narrative"` give the same ID, and a different project gives a new one.
   - `archivedJobsAreHiddenButNamed`: hidden from `jobs(includeArchived: false)` and `recentTargets`, present in `names()`.
@@ -376,7 +384,7 @@ Rules (phase 1 D3, D4; P5, P10):
 - **Start.** When idle, create a `Session` and record `.start` with `targetPomodoro = job.pomodoroByDefault`, `sessionPomodoro = !withoutPomodoro` and `settings().pomodoro`. When running, behave as `switchTo`. Validate the target: the job exists and isn't archived, and the project and sub-task belong to it. Otherwise throw `.unknownTarget`. Starting or switching sets the sub-task's `lastUsedAt`.
 - Actions other than start throw `.notRunning` when idle.
 - **Settle.**
-  - For every settled segment with no `stretch` row of that ID (tombstones included), price it with `rateBook()` at its start and the job's current `breaksPaid`, then insert it with `insert(db, onConflict: .ignore)`.
+  - For every settled segment with no `stretch` row of that ID (tombstones included), price it with `rateBook()` and `breaksPaidBook()` at its start (phase 1, Ruling 76), then insert it with `insert(db, onConflict: .ignore)`.
   - Update the session's `pomodorosCompleted` and `endedAt`.
   - If the snapshot ended with no stop action in the log (the overrun auto-end), insert `stop(reason: .overrunTimeout)` effective at `endedAt`, with ID `StableID.derive(from: sessionID, purpose: .syntheticAction, index: 0)`, ignoring conflicts.
 
@@ -457,7 +465,7 @@ Rules (phase 1 D3, D4; P5, P10):
   ```
 
 Rules:
-- `apply` works in one transaction. It loads the stretches overlapping the edit's old and new ranges, including deleted ones for `restore`. It builds an `EditContext` from the rate book, `breaksPaid` by job, `lockedFrom()`, now, the device and `makeID`. Then it runs Core, upserts every `after` (recomputing `localDate`), and writes one `editBatch` plus one `stretchEdit` per change.
+- `apply` works in one transaction. It loads the stretches overlapping the edit's old and new ranges, including deleted ones for `restore`. It builds an `EditContext` from the rate book, the break-pay history (`breaksPaidBook()`), `lockedFrom()`, now, the device and `makeID`. Then it runs Core, upserts every `after` (recomputing `localDate`), and writes one `editBatch` plus one `stretchEdit` per change.
 - `undoLast` takes this device's newest batch where `undoneAt IS NULL AND undoes IS NULL`. It runs `Timesheet.undo` against the current rows and saves the result as a new batch with `undoes` set, then sets the original's `undoneAt`.
 
 - [ ] **Step 1: Write the failing tests:**
@@ -543,7 +551,7 @@ Screens (spec §5.1, §5.4, §5.12):
 - **RootView.** iOS: a `TabView` with Timer, Timesheet, Reports and Settings, using placeholders until Tasks 10, 12 and 13. Runs `.task { await model.observe() }` and refreshes when `scenePhase` becomes `.active`. Shows `FirstRunView` as a sheet when `jobs` is empty.
 - **FirstRunView.** Name, an optional hourly rate (`TextField(value:format: .currency(code:))` on a `Decimal?`), and a "Use Pomodoro" toggle that defaults on. Creates the job. Spec §5.12 also shows the Siri phrases to try; that page comes in phase 4, with the App Shortcuts.
 - **JobsView.** Active jobs, then a collapsed Archived section. Swipe or context menu to archive and unarchive.
-- **JobEditor.** Name, color (`JobColor`: blue, green, orange, purple, red, teal, yellow, pink, gray), "Breaks are paid", "Pomodoro by default", and the current rate with a rate-history list. Changing the rate opens **RateChangeSheet**: the new rate plus "Starting" (a date-and-time picker, default now). Projects section: add a project with an optional override rate, and view its sub-tasks.
+- **JobEditor.** Name, color (`JobColor`: blue, green, orange, purple, red, teal, yellow, pink, gray), "Breaks are paid", "Pomodoro by default", and the current rate with a rate-history list. Changing the rate opens **RateChangeSheet**: the new rate plus "Starting" (a date-and-time picker, default now). Changing "Breaks are paid" on an existing job opens the same kind of sheet and adds a dated entry (`setBreaksPaid`), and the editor lists that history too; on a new job it sets the first entry. Projects section: add a project with an optional override rate, and view its sub-tasks.
 - **SettingsView.** Pomodoro lengths as steppers: work 1–90 min, short break 1–30, long break 1–60, long break every 2–8. Currency (a picker of `Locale.commonISOCurrencyCodes`). The Mac section comes in Task 14.
 
 - [ ] **Step 1: Write the failing test** in `AppModelTests`: `previewModelsBuildEveryState`. `AppModel.preview(.onBreak).snapshot.phase == .onBreak`, and the same for each state. Run with `xcodebuild … -destination 'platform=macOS' test`. Expected: FAIL to compile.
@@ -826,6 +834,6 @@ Phase 1 (`Packages/Core`) is built and tested. Its reviews left these notes for 
 - **Crossings can end differently by order.** The linked fields (spec §6) win as one set. If the merged end is then not after the start, the later device's set and end win and the stretch is flagged needs review. The repair works one pair at a time, so merging three copies in different orders can end differently until the devices exchange them.
 - **One merge limit that real writes cannot reach.** A copy that already crosses can break the merge laws, so a merge can change what an earlier merge of the same copy left. Copies built from real writes and syncs never get there (610,000 crossed pairs tried, no failures). Only stamp patterns that no device can write do.
 - **Decided by Drew, 2026-12-18: overlaps after sync (Q12 in phase 1's review) flag both stretches.** If two devices edit different neighboring stretches at once, each edit valid on its own device, the merged result can overlap, and overlapping stretches bill twice. Spec §6 now says the sync flags both stretches "needs review" and trims nothing (a hand edit on one device still trims its neighbor and tells the user, §5.6). It is not built: Core has no function for it yet, and it is phase 3's merge applier (see the first section above). Until it is built, treat a merged stretch as unchecked against its neighbors. Two more ways to get a bad merged result, which Drew's answer did not name: a merge can leave a stretch that crosses local midnight (the start from one device, the end from the other), which the report then counts wholly on its start day; and a stretch added by hand on one device can overlap a timer running on another, because `lockedFrom` only knows the local timer.
-- **Open for Drew: the same rate typed again (Q2).** Typing the rate a stretch already has marks it hand-set and works `paid` out again from the job's current breaks switch, so a past break's pay can flip. (A stretch that is already hand-set at that rate changes nothing.) This matches Q2 as written. If Drew answers that the switch has a history, or that the same rate should change nothing, change `settingTheSameRateChangesNothing` first.
+- **Decided by Drew, 2026-12-19: the "breaks are paid" switch has a history (Q2).** Built in `Core` (phase 1, Rulings 75 to 79). The Store keeps one `breaksPaidPeriod` row per entry, gives each new job a first entry from the beginning, writes a new entry when the setting is flipped, and prices with the history at a stretch's start. CloudKit gets one more record type for it in phase 3, and the schema only grows. Typing the rate a stretch already has still marks it hand-set and works `paid` out again, now from the setting in effect at the stretch's start, so a past break's pay can flip only if the history changed after the stretch was saved. **Open for Drew:** whether the same rate typed again should change nothing; if he says so, change `settingTheSameRateChangesNothing` first.
 - **Decided by Drew, 2026-12-18: rounding in the export (Q14) stays as built.** The CSV rows are rounded one by one and the report total once, so the CSV amount column can differ from the total by a few cents. Three 1-minute stretches at $25/h give 1.26 in the CSV and 1.25 in the report. The CSV rate cell also shows two decimals. The report does not total the rounded rows.
 - **Decided by Drew, 2026-12-18: pricing across midnight (Q15) stays as built.** A timer session that crosses midnight prices each piece at its own start, while a hand edit's pieces copy the first piece's price. They differ only when a rate changes exactly at a local midnight. Both paths stay as they are.

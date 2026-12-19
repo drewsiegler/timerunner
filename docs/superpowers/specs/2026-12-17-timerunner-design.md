@@ -21,7 +21,7 @@ Time goes in hands-free: Siri, the Watch, the Lock Screen, the Mac menu bar. Wha
 
 ### Goals
 1. **Hands-free control.** Start, switch jobs, add or switch sub-tasks, handle breaks, pause and stop, all without opening the app.
-2. **Correct pay per job.** An hourly rate per job (with an optional per-project override), a per-job switch for whether breaks are paid, and rate changes that never rewrite past earnings.
+2. **Correct pay per job.** An hourly rate per job (with an optional per-project override), a per-job switch for whether breaks are paid (with a history, like rates), and rate changes that never rewrite past earnings.
 3. **Pomodoro built in.** On by default per job, and easy to run without (meetings).
 4. **A timesheet that's easy to fix.** Every edit can be undone and is visibly marked.
 5. **Personal reporting.** Optional nightly, weekly and monthly summaries, full reports, and CSV export.
@@ -101,7 +101,7 @@ Time goes in hands-free: Siri, the Watch, the Lock Screen, the Mac menu bar. Wha
 Items marked **(Drew)** were decided by Drew in conversation. Items marked **(call)** are Claude's decisions, made to fit the goals, and Drew can change them.
 
 ### 5.1 What the user works with
-- **Job:** where pay lives. It has a name, a color or icon, an hourly rate (optional: a job with no rate is "unpaid," for example volunteer work), whether breaks are paid, and whether Pomodoro is on by default. **(Drew: per-job rates and a break-pay switch)** **(call: the switch and the Pomodoro default are per job)**
+- **Job:** where pay lives. It has a name, a color or icon, an hourly rate (optional: a job with no rate is "unpaid," for example volunteer work), whether breaks are paid (a history of dated entries, like the rate history; see §5.4), and whether Pomodoro is on by default. **(Drew: per-job rates and a break-pay switch)** **(Drew, 2026-12-19: the switch has a history)** **(call: the switch and the Pomodoro default are per job)**
 - **Project:** optional. It belongs to a job and can override the job's rate. **(call)**
 - **Sub-task:** optional. It belongs to a project, or directly to a job that has no projects. It's created by voice or in the app and saved for reuse, and it can be linked to a Todoist task. **(Drew: sub-sections by Siri)** **(call: saved for reuse)**
 - **Stretch:** one continuous piece of tracked time. It records start, end, job, project, sub-task, kind (work, break or break overrun), paid (yes or no), rate, amount, source (timer, manual or calendar nudge), and an edited mark.
@@ -138,8 +138,9 @@ Items marked **(Drew)** were decided by Drew in conversation. Items marked **(ca
 ### 5.4 Pay rules (Drew: rates per job, and rates never rewrite the past)
 - Each stretch uses the rate in effect when it starts: the project's override if there is one, otherwise the job's rate.
 - **Rates have a history.** Changing a rate asks "starting when?" (default: now). Past stretches never change, and stretches added or moved later get the rate that applied on their date. **(call: this is how "never rewrite the past" works for backdated edits)** Editing a stretch's start time re-prices it at its new start; changing only its end keeps its rate. A rate set by hand stays through any change to the stretch's times. **(Drew, 2026-12-17)**
-- Break stretches are paid only if the job pays for breaks, and only up to the scheduled break length.
-- A break made by hand (its times edited by hand, work turned into a break, or a break added by hand) is paid for at most the short-break length (5 minutes by default, the length §5.3 already gives a break taken by hand on the timer), and only if the job pays for breaks. The rest of the break, up to 60 minutes in total from its start, is unpaid break overrun, and an overrun is never paid. A break never lasts past 60 minutes: the time after that is cut and not recorded, as if the session had ended at 60 minutes. Breaks the timer records keep their scheduled length, and the timer's 30-minute overrun auto-end does not change. **(Drew, 2026-12-18; corrected 2026-12-19)** (built in `Core`, commits c8adba2 and 236bd83; merged into `main` on 2026-12-19)
+- Break stretches are paid only if the job paid for breaks when the break started, and only up to the scheduled break length.
+- **The "breaks are paid" setting has a history, like rates.** Changing it asks "starting when?" (default: now). A break uses the setting in effect when it starts, and a change never rewrites a saved stretch. A saved stretch is judged again only when an edit prices it again (a new start time, a move to another job or project, work turned into a break or the reverse, a typed rate, or giving it back to the rate book), and then at its start. A job with no entry in effect does not pay for breaks. **(Drew, 2026-12-19)** (built in `Core` on 2026-12-19)
+- A break made by hand (its times edited by hand, work turned into a break, or a break added by hand) is paid for at most the short-break length (5 minutes by default, the length §5.3 already gives a break taken by hand on the timer), and only if the job paid for breaks when the break started. The rest of the break, up to 60 minutes in total from its start, is unpaid break overrun, and an overrun is never paid. A break never lasts past 60 minutes: the time after that is cut and not recorded, as if the session had ended at 60 minutes. Breaks the timer records keep their scheduled length, and the timer's 30-minute overrun auto-end does not change. **(Drew, 2026-12-18; corrected 2026-12-19)** (built in `Core`, commits c8adba2 and 236bd83; merged into `main` on 2026-12-19)
 - Amount = rate × exact duration. **No rounding in the app (Drew).** Amounts are shown to the cent.
 
 ### 5.5 Siri and the other hands-free surfaces
