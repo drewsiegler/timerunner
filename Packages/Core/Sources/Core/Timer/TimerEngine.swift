@@ -269,9 +269,18 @@ private struct Replay {
     }
   }
 
-  /// R7, and R23 when a sync conflict cut the session short.
+  /// R7, and R23 when a sync conflict cut the session short. A stop that arrives during an overrun
+  /// drops the overrun and ends the session where the break was scheduled to end, exactly as the
+  /// auto-end does (R4, Q5). An overrun that something else already closed keeps its stretch.
   private mutating func stop(at t: Date, reason: TimerAction.StopReason) -> Bool {
     guard phase != .idle else { return false }
+    if phase == .overrun, let overrun = open {
+      autoEnd(at: overrun.start)
+      // R23 as for any stop: only a segment that ends at the cut is flagged, which is the break
+      // when the stop comes at its scheduled end.
+      if reason == .superseded { flagSegmentEnding(at: t) }
+      return true
+    }
     close(at: t)
     if reason == .superseded { flagSegmentEnding(at: t) }  // R23
     breakKind = nil

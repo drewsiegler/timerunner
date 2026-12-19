@@ -59,8 +59,42 @@ let pomodoroCases: [EngineCase] = [
     name: "stop during work", steps: [s0, step(12, stopped)], now: 20, phase: .ended,
     segs: [Seg(0, 12, w, "A")], endsAt: nil, pomodoros: 0),
   .init(
-    name: "stop during overrun keeps it up to the stop (Q5)", steps: [s0, step(40, stopped)],
-    now: 41, phase: .ended, segs: [Seg(0, 25, w, "A"), Seg(25, 30, b, "A"), Seg(30, 40, o, "A")],
+    name: "stop during overrun drops it, like the auto-end (Q5, Drew)",
+    steps: [s0, step(40, stopped)], now: 41, phase: .ended,
+    segs: [Seg(0, 25, w, "A"), Seg(25, 30, b, "A")], endsAt: nil, pomodoros: 1),
+  .init(
+    name: "stop during a break keeps it up to the stop: only an overrun is dropped (Q5)",
+    steps: [s0, step(27, stopped)], now: 28, phase: .ended,
+    segs: [Seg(0, 25, w, "A"), Seg(25, 27, b, "A")], endsAt: nil, pomodoros: 1),
+  .init(
+    name: "stop 1 ms into an overrun drops it (Q5)", steps: [s0, step(30 + 0.001 / 60, stopped)],
+    now: 31, phase: .ended, segs: [Seg(0, 25, w, "A"), Seg(25, 30, b, "A")], endsAt: nil,
+    pomodoros: 1),
+  .init(
+    name: "stop at the auto-end limit is the auto-end (Q5)", steps: [s0, step(60, stopped)],
+    now: 61, phase: .ended, segs: [Seg(0, 25, w, "A"), Seg(25, 30, b, "A")], endsAt: nil,
+    pomodoros: 1),
+  .init(
+    name: "stop during the overrun after a long break drops it too (Q5)",
+    steps: [s0, step(30, .back), step(60, .back), step(90, .back), step(140, stopped)], now: 141,
+    phase: .ended,
+    segs: [
+      Seg(0, 25, w, "A"), Seg(25, 30, b, "A"), Seg(30, 55, w, "A"), Seg(55, 60, b, "A"),
+      Seg(60, 85, w, "A"), Seg(85, 90, b, "A"), Seg(90, 115, w, "A"), Seg(115, 130, b, "A"),
+    ], endsAt: nil, pomodoros: 4),
+  .init(
+    name: "stop during the overrun after a break taken by hand drops it too (Q5)",
+    steps: [s0, step(10, .takeBreak), step(30, stopped)], now: 31, phase: .ended,
+    segs: [Seg(0, 10, w, "A"), Seg(10, 15, b, "A")], endsAt: nil, pomodoros: 0),
+  .init(
+    name: "an overrun closed by a pause keeps its stretch when the session is stopped later (Q5)",
+    steps: [s0, step(35, .pause), step(40, stopped)], now: 41, phase: .ended,
+    segs: [Seg(0, 25, w, "A"), Seg(25, 30, b, "A"), Seg(30, 35, o, "A")], endsAt: nil,
+    pomodoros: 1),
+  .init(
+    name: "an overrun closed by back keeps its stretch when the session is stopped later (Q5)",
+    steps: [s0, step(34, .back), step(50, stopped)], now: 51, phase: .ended,
+    segs: [Seg(0, 25, w, "A"), Seg(25, 30, b, "A"), Seg(30, 34, o, "A"), Seg(34, 50, w, "A")],
     endsAt: nil, pomodoros: 1),
   .init(
     name: "actions after stop are ignored", steps: [s0, step(12, stopped), step(15, .back)],
@@ -77,6 +111,23 @@ let pomodoroCases: [EngineCase] = [
 
 @Test(arguments: pomodoroCases) func pomodoroCycle(_ c: EngineCase) { check(c) }
 
+@Test func aStopDuringAnOverrunLeavesWhatTheAutoEndLeaves() {
+  // The overrun began at minute 30, when the break was scheduled to end, so its limit is minute 60.
+  let auto = Scenario(steps: [s0]).snapshot(at: 61)
+  #expect(auto.phase == .ended)
+  #expect(auto.endedAt == Scenario(steps: [s0]).date(30))
+  // Whenever the stop comes, from 1 ms into the overrun to the limit itself, the snapshot is the
+  // auto-end's: the overrun is gone and the session ended at the break's scheduled end. Only
+  // `lastEffectiveAt` can differ, because the stop is an applied action and the auto-end is not.
+  for stopAt in [30 + 0.001 / 60, 30.5, 31, 45, 59, 60 - 0.001 / 60, 60] {
+    let scenario = Scenario(steps: [s0, step(stopAt, stopped)])
+    let afterStop = scenario.snapshot(at: 61)
+    var expected = auto
+    expected.lastEffectiveAt = afterStop.lastEffectiveAt
+    #expect(afterStop == expected, "a stop at minute \(stopAt)")
+  }
+}
+
 @Test func settlingIdsAndChimes() {
   let scenario = Scenario(steps: [s0])
   let s = scenario.snapshot(at: 27)
@@ -89,6 +140,19 @@ let pomodoroCases: [EngineCase] = [
         index: scenario.t0.addingTimeInterval(25 * 60).millis))
   #expect(s.nextChime == Chime(kind: .breakEnd, at: scenario.t0.addingTimeInterval(30 * 60)))
   #expect(TimerEngine.snapshot(actions: [], now: scenario.t0) == .idle)
+}
+
+@Test func aSupersededStopDuringAnOverrunDropsItLikeAUserStop() {
+  // A sync conflict's stop is a stop like any other (R23): the overrun goes and the session ends
+  // at the break's scheduled end. R23 flags only a segment that ends at the cut. The break ends at
+  // minute 30, so a cut at 33 lies in the dropped overrun and flags nothing, where a cut at 30
+  // flags the break (ConflictEngineRulesTests).
+  let scenario = Scenario(steps: [s0, step(33, .stop(reason: .superseded))])
+  let s = scenario.snapshot(at: 34)
+  #expect(s.phase == .ended)
+  #expect(scenario.segs(s) == [Seg(0, 25, w, "A"), Seg(25, 30, b, "A")])
+  #expect(s.endedAt == scenario.date(30))
+  #expect(s.segments.map(\.needsReview) == [false, false])
 }
 
 let ny = "America/New_York"
