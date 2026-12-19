@@ -75,6 +75,20 @@ import Testing
     #expect(pays(BreaksPaidBook([high, low]), at: "2026-12-11T00:00:00Z"))
   }
 
+  /// Two devices set the switch from the same instant. The ID only breaks a tie in the edit time,
+  /// so the person's newer choice cannot lose to an older one that happens to have a greater ID.
+  @Test func theLaterEditWinsATieEvenWithTheSmallerID() {
+    let olderOn = entry(3, from: "2026-12-10T17:00:00Z", true, modified: "2026-12-01T09:00:00Z")
+    let newerOff = entry(2, from: "2026-12-10T17:00:00Z", false, modified: "2026-12-01T10:00:00Z")
+    #expect(!pays(BreaksPaidBook([olderOn, newerOff]), at: "2026-12-11T00:00:00Z"))
+    #expect(!pays(BreaksPaidBook([newerOff, olderOn]), at: "2026-12-11T00:00:00Z"))
+    // The other way round, so the answer is not simply "unpaid".
+    let olderOff = entry(3, from: "2026-12-10T17:00:00Z", false, modified: "2026-12-01T09:00:00Z")
+    let newerOn = entry(2, from: "2026-12-10T17:00:00Z", true, modified: "2026-12-01T10:00:00Z")
+    #expect(pays(BreaksPaidBook([olderOff, newerOn]), at: "2026-12-11T00:00:00Z"))
+    #expect(pays(BreaksPaidBook([newerOn, olderOff]), at: "2026-12-11T00:00:00Z"))
+  }
+
   @Test func deletedEntriesAreIgnored() {
     let book = BreaksPaidBook([
       entry(1, from: nil, false),
@@ -95,8 +109,9 @@ import Testing
   @Test func theOrderOfTheEntriesDoesNotMatter() {
     let entries = [
       entry(1, from: nil, false),
-      entry(2, from: "2026-12-10T17:00:00Z", true, modified: "2026-12-01T09:00:00Z"),
-      entry(3, from: "2026-12-10T17:00:00Z", false, modified: "2026-12-01T10:00:00Z"),
+      // The later edit (ID 2) has the smaller ID, so the edit time, not the ID, must decide the tie.
+      entry(3, from: "2026-12-10T17:00:00Z", true, modified: "2026-12-01T09:00:00Z"),
+      entry(2, from: "2026-12-10T17:00:00Z", false, modified: "2026-12-01T10:00:00Z"),
       entry(4, from: "2026-12-12T17:00:00Z", true),
     ]
     let instants = [
